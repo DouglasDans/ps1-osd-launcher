@@ -361,7 +361,7 @@ Emuladores Wayland requerem `XDG_RUNTIME_DIR=/run/user/1000` e `XCURSOR_THEME=in
 | `assets/bios_intro.wav`                       | Jingle pré-renderizado da partitura                  |
 | `assets/bios_textures/*.png`                  | Texturas HD do logo (Real-ESRGAN), por hash          |
 | `assets/last_frame.png`                       | Fundo roxo da BIOS (sem menu) após a intro           |
-| `assets/ps1-bios.png`                         | Background do menu (1920×1080)                       |
+| `assets/ps1-bios.jpg`                         | Background do menu (1920×1080)                       |
 | `assets/main-menu.png`                        | Logo "Memory Card" do BIOS PS1 original              |
 | `assets/ps1_font_sheet.png` + `ps1_font.json` | Fonte PS1 bitmap                                     |
 | `assets/gamecontrollerdb.txt`                 | SDL_GameControllerDB (2200+ mapeamentos)             |
