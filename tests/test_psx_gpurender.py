@@ -12,7 +12,7 @@ def renderer(monkeypatch):
     monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
     pygame.display.init()
     pygame.display.set_mode((640, 480))
-    r = open_renderer(pygame.display.get_surface())
+    r = open_renderer((640, 480))
     assert r is not None
     yield r
     pygame.display.quit()
@@ -141,3 +141,25 @@ def test_display_flags_keep_fullscreen_as_the_pygame_constant():
 
     assert display_flags(Fullscreen()) == pygame.FULLSCREEN
     assert display_flags(Windowed()) == 0
+
+
+def test_large_replacements_are_averaged_down_to_twice_the_screen_size(renderer):
+    gpu = RendererGPU(renderer, (640, 480))
+    stripes = np.zeros((64, 64, 4), dtype=np.uint8)
+    stripes[:, ::2] = 255
+
+    out = gpu._fit(stripes, np.zeros((8, 8, 4)))
+
+    assert out.shape == (16, 16, 4)
+    assert abs(out.astype(int) - 127).max() <= 2  # no stripe is skipped
+    assert gpu._fit(stripes, np.zeros((64, 64, 4))) is stripes
+
+
+def test_averaging_keeps_the_exact_ink_color(renderer):
+    ink = np.zeros((64, 64, 4), dtype=np.uint8)
+    ink[...] = (0, 33, 74, 0)
+    ink[16:48, 16:48, 3] = 255
+
+    out = RendererGPU(renderer, (640, 480))._fit(ink, np.zeros((8, 8, 4)))
+
+    assert (out[..., :3] == (0, 33, 74)).all()

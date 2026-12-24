@@ -38,11 +38,9 @@ def display_flags(screen: pygame.Surface) -> int:
     return pygame.FULLSCREEN if screen.get_flags() & pygame.FULLSCREEN else 0
 
 
-def open_renderer(screen: pygame.Surface) -> video.Renderer | None:
-    """Turns the display into a hardware-rendered one (same size and
-    fullscreen flag). Returns None, with the plain display back, if the
-    platform can't do it."""
-    size, flags = screen.get_size(), display_flags(screen)
+def open_renderer(size: tuple[int, int], flags: int = 0) -> video.Renderer | None:
+    """Opens the display as a hardware-rendered one. Returns None, with a
+    plain display, if the platform can't do it."""
     try:
         with warnings.catch_warnings():
             # "no fast renderer available" (software fallback) and the
@@ -237,11 +235,26 @@ class RendererGPU(GPU):
     def _make_texture(self, key: str, rect: np.ndarray) -> video.Texture:
         hd = self.replacements.get(key)
         if hd is not None:
-            rgba = np.dstack([hd[..., :3], hd[..., 3] * 255.0])
-            return _texture(self.r, np.clip(np.rint(rgba), 0, 255).astype(np.uint8), linear=True)
+            rgba = np.clip(np.rint(np.dstack([hd[..., :3], hd[..., 3] * 255.0])), 0, 255).astype(np.uint8)
+            return _texture(self.r, self._fit(rgba, rect), linear=True)
         if self.texture_filter == "nearest":
             return _texture(self.r, rect, linear=False)
         return _texture(self.r, _jinc2_upscale(rect), linear=True)
+
+    def _fit(self, rgba: np.ndarray, native: np.ndarray) -> np.ndarray:
+        """An HD texture much larger than it shows on screen would be drawn
+        with gaps between the texels it samples (jagged edges): it is averaged
+        down to twice the size on screen, which bilinear sampling handles."""
+        h, w = native.shape[:2]
+        size = round(w * self.sx * 2), round(h * self.sy * 2)
+        if size[0] >= rgba.shape[1] or size[1] >= rgba.shape[0]:
+            return rgba
+        big = pygame.image.frombuffer(rgba.tobytes(), rgba.shape[1::-1], "RGBA")
+        small = pygame.transform.smoothscale(big, size)
+        out = np.frombuffer(pygame.image.tobytes(small, "RGBA"), np.uint8).reshape(size[1], size[0], 4).copy()
+        if (rgba[..., :3] == rgba[0, 0, :3]).all():
+            out[..., :3] = rgba[0, 0, :3]  # the scaling rounds a flat color down
+        return out
 
     # ----------------------------------------------------------- warm-up
 
@@ -277,6 +290,11 @@ class RendererGPU(GPU):
             r.blit(self.canvas, pygame.Rect(self.out_pos, self.out_size), self._display_rect())
         r.present()
         r.target = self.canvas
+
+    def release(self) -> None:
+        """Leaves the renderer ready for others to draw on the screen."""
+        self.r.target = None
+        self.r.set_viewport(None)
 
     def read_display(self) -> np.ndarray:
         """The displayed area as an RGB array (reads back from the GPU: slow)."""

@@ -19,6 +19,7 @@ import pygame
 
 from src import bios_shell, controller
 from src.controller import Action
+from src.display import Display, open_display
 
 log = logging.getLogger("ps1.menu")
 
@@ -105,9 +106,9 @@ class MenuState:
                     dim=None if self.fade is None else (self.selected, max(self.fade, 0)))
 
 
-def show_background(screen: pygame.Surface, scene: bios_shell.Scene) -> None:
-    screen.blit(scene.background, (0, 0))
-    pygame.display.flip()
+def show_background(display: Display, scene: bios_shell.Scene) -> None:
+    display.image(scene.background, (0, 0))
+    display.present()
 
 
 def _ignore_input() -> None:
@@ -117,17 +118,17 @@ def _ignore_input() -> None:
         controller.get_action(event)
 
 
-def hold_background(screen: pygame.Surface, scene: bios_shell.Scene, since: float | None = None) -> None:
-    """The background alone for as long as the shell shows it (from `since`, perf_counter)."""
-    show_background(screen, scene)
-    end = (time.perf_counter() if since is None else since) + BACKGROUND_FIELDS / FIELDS_PER_SECOND
+def hold_background(display: Display, scene: bios_shell.Scene) -> None:
+    """The background alone for as long as the shell shows it."""
+    show_background(display, scene)
+    end = time.perf_counter() + BACKGROUND_FIELDS / FIELDS_PER_SECOND
     while (left := end - time.perf_counter()) > 0:
         _ignore_input()
         time.sleep(min(left, 0.01))
 
 
-def run(screen: pygame.Surface, apps: list[tuple[str, str]], scene: bios_shell.Scene | None = None) -> None:
-    scene = scene or make_scene(screen.get_size(), apps)
+def run(display: Display, apps: list[tuple[str, str]], scene: bios_shell.Scene | None = None) -> None:
+    scene = scene or make_scene(display.size, apps)
     state = MenuState(len(apps))
     clock = pygame.time.Clock()
     shown = None
@@ -146,16 +147,17 @@ def run(screen: pygame.Surface, apps: list[tuple[str, str]], scene: bios_shell.S
                 state.confirm()
 
         if state.faded:
-            hold_background(screen, scene)
-            screen = _launch(*apps[state.selected])
-            hold_background(screen, scene)
+            hold_background(display, scene)
+            display.close()
+            display = _launch(*apps[state.selected])
+            hold_background(display, scene)
             state.fade, state.grown, shown = None, None, None
             continue
 
         view = state.view()
         if view != shown:
-            scene.draw(screen, **view)
-            pygame.display.flip()
+            scene.draw(display, **view)
+            display.present()
             shown = view
         state.tick()
         clock.tick(FIELDS_PER_SECOND)
@@ -171,7 +173,7 @@ def _launch_argv(name: str, cmd: str) -> list[str]:
     return ["systemd-cat", "-t", _journal_tag(name), "--", "sh", "-c", cmd]
 
 
-def _launch(name: str, cmd: str) -> pygame.Surface:
+def _launch(name: str, cmd: str) -> Display:
     quit_after = cmd.startswith("!")
     if quit_after:
         cmd = cmd[1:]
@@ -189,10 +191,7 @@ def _launch(name: str, cmd: str) -> pygame.Surface:
     if quit_after:
         sys.exit(0)
 
-    pygame.display.init()
-    flags = pygame.FULLSCREEN if IS_PI else 0
-    screen = pygame.display.set_mode((WIDTH, HEIGHT), flags)
-    pygame.mouse.set_visible(False)
+    display = open_display((WIDTH, HEIGHT), pygame.FULLSCREEN if IS_PI else 0)
     pygame.event.clear()
     controller.reopen()
-    return screen
+    return display

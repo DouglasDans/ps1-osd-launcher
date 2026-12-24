@@ -15,6 +15,7 @@ import math
 import numpy as np
 import pygame
 
+from src.display import Display
 from src.psx.banner import BiosRand, generate
 from src.ps1_font import PS1Font
 
@@ -204,7 +205,7 @@ class Scene:
         Y = (np.arange(h) + 0.5 - self.oy) / self.k + _TOP - cy
         t = np.hypot(X[None, :], Y[:, None]) / radius
         rgb = np.clip(np.rint(_mix(_LIGHT, _DARK, t) + _dither((h, w)) - 0.5), 0, 255).astype(np.uint8)
-        return pygame.image.frombuffer(rgb.tobytes(), (w, h), "RGB").convert()
+        return pygame.image.frombuffer(rgb.tobytes(), (w, h), "RGB")
 
     def _title(self, letters: Lettering) -> None:
         box = self._rect(*_TITLE_POS, *_TITLE_SIZE)
@@ -224,13 +225,13 @@ class Scene:
         """The HD arrow at the size the BIOS shows it, and its offset in the sprite."""
         sx, sy = CURSOR_SIZE[0] / 31, CURSOR_SIZE[1] / 31
         u0, v0, u1, v1 = _CURSOR_TEXELS
-        arrow = pygame.image.load(path).convert_alpha().subsurface(_CURSOR_HD_BOX)
+        arrow = pygame.image.load(path).subsurface(_CURSOR_HD_BOX)
         size = (round((u1 - u0) * sx * self.k), round((v1 - v0) * sy * self.k))
         return pygame.transform.smoothscale(arrow, size), (u0 * sx, v0 * sy)
 
     # ------------------------------------------------------------- drawing
 
-    def draw(self, screen: pygame.Surface, *, first: int = 0, grown: int | None = None,
+    def draw(self, display: Display, *, first: int = 0, grown: int | None = None,
              cursor: tuple[float, float] | None = None, shift: float = 0.0,
              dim: tuple[int, int] | None = None) -> None:
         """The menu with the items from `first` on.
@@ -239,7 +240,7 @@ class Scene:
         BIOS pixels. shift: vertical offset of the list while it scrolls; the
         item that leaves and the one that comes in fade on the way.
         dim: (item, 0-128), brightness of a confirmed item's text."""
-        screen.blit(self._empty, (0, 0))
+        display.image(self._empty, (0, 0))
         last = first + VISIBLE_ITEMS - 1
         rows = []  # (item, y, opacity)
         for i in range(max(first - 1, 0), min(last + 2, len(self._texts))):
@@ -248,21 +249,16 @@ class Scene:
             if opacity > 0:
                 rows.append((i, ITEM_Y + row * ITEM_SPACING, round(opacity * 255)))
         for i, y, opacity in rows:
-            self._banners[i].set_alpha(opacity)
-            screen.blit(self._banners[i], self._xy(ITEM_X - _BANNER[0] / 2, y - _BANNER[1] / 2 - 1))
+            display.image(self._banners[i], self._xy(ITEM_X - _BANNER[0] / 2, y - _BANNER[1] / 2 - 1), opacity)
         for i, y, opacity in rows:
             text = self._texts[i][i == grown]
-            if dim is not None and dim[0] == i:
-                level = min(dim[1] * 2, 255)
-                text = text.copy()
-                text.fill((level, level, level, 255), special_flags=pygame.BLEND_RGBA_MULT)
-            text.set_alpha(opacity)
+            level = min(dim[1] * 2, 255) if dim is not None and dim[0] == i else 255
             x, cy = self._xy(ITEM_X + 0.5, y)
-            screen.blit(text, (x - text.get_width() // 2, cy - text.get_height() // 2))
+            display.image(text, (x - text.get_width() // 2, cy - text.get_height() // 2), opacity, level)
         up, down = self._arrows
         for image, y, more in ((up, _ARROW_UP_Y, first > 0), (down, _ARROW_DOWN_Y, last < len(self._texts) - 1)):
             if more and not shift:  # out of the way of the items that scroll by
-                screen.blit(image, self._xy(ITEM_X - _ARROW[0] / 2, y - _ARROW[1] / 2))
+                display.image(image, self._xy(ITEM_X - _ARROW[0] / 2, y - _ARROW[1] / 2))
         if cursor is not None:
             arrow_image, (dx, dy) = self._cursor
-            screen.blit(arrow_image, self._xy(cursor[0] + dx, cursor[1] + dy))
+            display.image(arrow_image, self._xy(cursor[0] + dx, cursor[1] + dy))

@@ -3,6 +3,7 @@ import pytest
 
 from src import bios_shell, controller, menu
 from src.controller import Action
+from src.display import Display
 from src.menu import FADE_START, FADE_STEP, MenuState
 
 
@@ -109,13 +110,13 @@ def long_list(screen):
 
 def _pictures(scene, screen, **view):
     """Whether something is drawn over the bare scene at the arrows and the two rows."""
-    scene.draw(screen, **view)
+    scene.draw(Display(screen), **view)
     boxes = {"up": (147, 172, 26, 12), "down": (147, 380, 26, 12), "row1": (60, 215, 200, 34),
              "row2": (60, 315, 200, 34), "row3": (60, 415, 200, 34)}
     drawn = set()
     for name, box in boxes.items():
         r = scene._rect(*box)
-        if screen.subsurface(r).copy().get_buffer().raw != scene._empty.subsurface(r).copy().get_buffer().raw:
+        if (pygame.surfarray.array3d(screen.subsurface(r)) != pygame.surfarray.array3d(scene._empty.subsurface(r))).any():
             drawn.add(name)
     return drawn
 
@@ -138,14 +139,14 @@ def test_two_items_have_no_arrows_like_the_original(scene, screen):
 def test_items_fade_in_and_out_while_the_list_scrolls(long_list, screen):
     # halfway, the item that leaves is still seen above and the new one comes from below
     halfway = _pictures(long_list, screen, first=1, shift=bios_shell.ITEM_SPACING / 2)
-    long_list.draw(screen, first=1, shift=bios_shell.ITEM_SPACING / 2)
+    long_list.draw(Display(screen), first=1, shift=bios_shell.ITEM_SPACING / 2)
 
     assert [round(b.get_alpha() / 255, 1) for b in long_list._banners[:3]] == [0.5, 1.0, 0.5]
     assert "row1" in halfway
 
 
 def test_background_fills_a_wide_screen_without_bars(screen, scene):
-    menu.show_background(screen, scene)
+    menu.show_background(Display(screen), scene)
 
     assert screen.get_at((0, 270))[:3] == screen.get_at((959, 270))[:3]
     r, g, b = screen.get_at((0, 270))[:3]
@@ -155,7 +156,7 @@ def test_background_fills_a_wide_screen_without_bars(screen, scene):
 
 
 def test_picture_matches_the_bios_at_known_points(screen, scene):
-    scene.draw(screen, grown=0)
+    scene.draw(Display(screen), grown=0)
 
     # colors read from the BIOS picture (15-bit, dithered): sphere highlight,
     # title border, green heart of the first banner, dark rim outside it
@@ -170,7 +171,7 @@ def test_selected_text_is_a_quarter_larger(scene):
 
 
 def test_confirmed_text_ends_black(screen, scene):
-    scene.draw(screen, grown=0, dim=(0, 0))
+    scene.draw(Display(screen), grown=0, dim=(0, 0))
     x, y = scene._xy(160, 232)
     area = screen.subsurface((x - 100, y - 10, 200, 20))
 
@@ -181,8 +182,8 @@ def test_confirmed_text_ends_black(screen, scene):
 
 def test_menu_fades_launches_and_comes_back(screen, monkeypatch):
     launched = []
-    monkeypatch.setattr(menu, "_launch", lambda name, cmd: (launched.append((name, cmd)), screen)[1])
-    monkeypatch.setattr(menu, "BACKGROUND_FIELDS", 1)
+    monkeypatch.setattr(menu, "_launch", lambda name, cmd: (launched.append((name, cmd)), Display(screen))[1])
+    monkeypatch.setattr(Display, "close", lambda self: None)
     actions = iter([[pygame.K_DOWN], [pygame.K_RETURN]] + [[]] * 40 + [[pygame.K_ESCAPE]])
     monkeypatch.setattr(controller, "_last_ms", {})
 
@@ -194,6 +195,6 @@ def test_menu_fades_launches_and_comes_back(screen, monkeypatch):
     monkeypatch.setattr(menu.pygame.event, "get", events)
     monkeypatch.setattr(controller.pygame.time, "get_ticks", lambda: 10_000)
 
-    menu.run(screen, [("A", "run-a"), ("B", "run-b")])
+    menu.run(Display(screen), [("A", "run-a"), ("B", "run-b")])
 
     assert launched == [("B", "run-b")]

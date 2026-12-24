@@ -49,7 +49,7 @@ def test_launch_reopens_controllers_after_the_event_queue_is_cleared(monkeypatch
                         lambda *a, **k: menu.subprocess.CompletedProcess(a, 0))
     monkeypatch.setattr(menu.pygame.display, "quit", lambda: None)
     monkeypatch.setattr(menu.pygame.display, "init", lambda: None)
-    monkeypatch.setattr(menu.pygame.display, "set_mode", lambda *a: None)
+    monkeypatch.setattr(menu.pygame.display, "set_mode", lambda *a, **k: None)
     monkeypatch.setattr(menu.pygame.mouse, "set_visible", lambda v: None)
     monkeypatch.setattr(menu.pygame.event, "clear", lambda: calls.append("clear"))
     monkeypatch.setattr(menu.controller, "reopen", lambda: calls.append("reopen"), raising=False)

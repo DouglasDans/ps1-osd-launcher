@@ -1,13 +1,13 @@
 import logging
 import os
 import sys
-import time
 
 import pygame
 
 from src import bios_intro, controller, logger
 from src import menu
 from src.config import load_apps, load_disc_check
+from src.display import open_display
 from src.intro import BOOT_TIMEOUT, hide_tty, restore_tty, system_ready, wait_system_ready
 
 log = logging.getLogger("ps1.launcher")
@@ -56,25 +56,20 @@ def main() -> None:
 
     # Inicializa só o necessário — sem mixer para não ocupar o ALSA
     # (o menu da BIOS não tem som; a intro abre o áudio e o libera antes do menu)
-    pygame.display.init()
     pygame.font.init()
-    flags = pygame.FULLSCREEN if IS_PI else 0
-    screen = pygame.display.set_mode((WIDTH, HEIGHT), flags)
-    pygame.display.set_caption("PS1 Launcher")
-    pygame.mouse.set_visible(False)
+    display = open_display((WIDTH, HEIGHT), pygame.FULLSCREEN if IS_PI else 0)
 
-    scene = menu.make_scene(screen.get_size(), apps)
+    scene = menu.make_scene(display.size, apps)
     # a "leitura do disco" dura até o sistema terminar de subir
-    if not bios_intro.play(screen, BIOS_TRACE, resolution=BIOS_INTRO_RESOLUTION, textures_dir=BIOS_TEXTURES,
+    if not bios_intro.play(pygame.display.get_surface(), BIOS_TRACE, resolution=BIOS_INTRO_RESOLUTION,
+                           textures_dir=BIOS_TEXTURES, renderer=display.renderer, use_gpu=False,
                            disc_check=load_disc_check(APPS_INI), ready=system_ready, max_wait=BOOT_TIMEOUT):
         wait_system_ready()
-    cut = time.perf_counter()
-    screen = pygame.display.get_surface()  # a intro reabre a tela (renderer de GPU)
-    menu.hold_background(screen, scene, since=cut)
+    menu.hold_background(display, scene)
     bios_intro.stop_audio()  # a BIOS também corta o fim do jingle quando o menu aparece
 
     controller.init()
-    menu.run(screen, apps, scene)
+    menu.run(display, apps, scene)
 
     pygame.display.quit()
     pygame.font.quit()

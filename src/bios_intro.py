@@ -13,8 +13,9 @@ for the system's own boot: the drive answers "no disc" once ready() says so,
 and never before disc_check seconds. The BIOS then needs ~2.6s more to
 generate its menu banners and cuts to the menu; the trace ends at that cut,
 with the end of the jingle still sounding. The caller stops the audio with
-stop_audio(). The display is left as a plain surface again
-(pygame.display.get_surface()).
+stop_audio(). It draws on the renderer it is given, in the window that is
+already open, and leaves the last picture there; without one, it opens its own
+and leaves the display as a plain surface (pygame.display.get_surface()).
 
 The picture keeps the console's 4:3 proportions. Its edges are a flat color,
 which is extended to the sides of a wider screen.
@@ -56,7 +57,8 @@ def play(screen: pygame.Surface, trace_path: str, audio_path: str | None = None,
          resolution: tuple[int, int] | None = None, texture_filter: str = "jinc2",
          background: str | None = None, background_seconds: float = 0.0,
          textures_dir: str | None = None, use_gpu: bool = True, disc_check: float = 0.0,
-         ready: Callable[[], bool] | None = None, max_wait: float = 60.0) -> bool:
+         ready: Callable[[], bool] | None = None, max_wait: float = 60.0,
+         renderer: video.Renderer | None = None) -> bool:
     """Plays the intro up to the cut to the BIOS menu, then shows background
     for background_seconds. Returns False when the trace isn't available, so
     the caller can fall back to something else.
@@ -64,6 +66,8 @@ def play(screen: pygame.Surface, trace_path: str, audio_path: str | None = None,
     audio_path is a recording to play instead of synthesizing the jingle.
     disc_check is how many seconds the drive takes to answer "no disc", at
     least: it also waits for ready(), up to max_wait seconds.
+    renderer is the one already open on the screen's window, which stays as
+    it is; without it, the display is switched to one and back (use_gpu).
     textures_dir holds HD texture replacements (src.psx.textures).
     resolution is the internal rendering resolution of the CPU renderer
     (default: the picture's); a lower one is scaled up to the screen."""
@@ -82,7 +86,9 @@ def play(screen: pygame.Surface, trace_path: str, audio_path: str | None = None,
         _live = LiveAudio(trace_path, trace, max_wait=max(max_wait, disc_check))
     size, flags = screen.get_size(), display_flags(screen)
     hd = textures.load(textures_dir) if textures_dir else {}
-    renderer = open_renderer(screen) if use_gpu else None
+    shared = renderer is not None
+    if renderer is None and use_gpu:
+        renderer = open_renderer(size, flags)
     if renderer is not None:
         w, h = picture_size(size)
         gpu = RendererGPU(renderer, (w, h), screen_size=size, texture_filter=texture_filter, replacements=hd)
@@ -113,6 +119,10 @@ def play(screen: pygame.Surface, trace_path: str, audio_path: str | None = None,
             renderer.blit(bg, pygame.Rect((0, 0), size))
             renderer.present()
             _wait(background_seconds)
+        gpu.release()
+        if shared:
+            log.info("Intro da BIOS encerrada")
+            return True
         del gpu, renderer
         screen = close_renderer(size, flags)
         if image is not None:  # keep the background up while the menu loads
