@@ -63,13 +63,14 @@ ps1-osd-launcher/
 ├── install.sh                # Pi installation script
 ├── assets/
 │   ├── bios_intro.trace      # Sony intro recorded from the BIOS (see below)
-│   ├── bios_textures/        # HD logo textures (Real-ESRGAN)
+│   ├── bios_textures/        # HD logo textures, redrawn as vectors
 │   ├── ps1_font_sheet.png    # HD version of the BIOS font
 │   ├── cursor.png            # HD version of the BIOS cursor
 │   └── gamecontrollerdb.txt  # SDL2 controller mappings
 ├── src/
 │   ├── config.py             # apps.ini reader
 │   ├── bios_intro.py         # Plays the BIOS intro (replayed video + live audio)
+│   ├── display.py            # The single window, drawn by the graphics card
 │   ├── bios_shell.py         # The BIOS main menu scene
 │   ├── psx/                  # PS1 GPU/SPU software models + trace replay
 │   ├── intro.py              # Boot wait and TTY handling
@@ -113,7 +114,7 @@ most). `apps.ini` sets the minimum, used when the system is already up:
 
 ```ini
 [bios]
-disc_check_seconds = 4.8
+disc_check_seconds = 0
 ```
 
 The BIOS then takes another ~2.6s to generate its menu banners before the cut.
@@ -140,17 +141,12 @@ tools/make_bios_intro.sh scph5501.bin   # writes assets/bios_intro.trace
 
 Without the trace, the launcher goes straight to the menu.
 
-**HD textures.** Like DuckStation's texture replacement packs, the
-logo textures can be swapped for upscaled versions, drawn with bilinear
-filtering (without them, JINC2 filtering is used). They are made with
-[Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN/releases) (the
-`realesrgan-ncnn-vulkan` release, which runs on any Vulkan GPU) and the
-`realesrgan-x4plus-anime` model, which keeps lettering sharp:
-
-```bash
-REALESRGAN=/path/to/realesrgan-ncnn-vulkan tools/make_bios_intro.sh scph5501.bin
-# also writes assets/bios_textures/<hash>.png
-```
+**HD textures.** The lettering of the logo is tiny in the BIOS (240x48) but
+well antialiased. `tools/vector_logo.py`, run by the script above, redraws it
+as vectors: polygons and curves are fitted until, reduced to the original size,
+they give the BIOS pixels back (1-2% of RMS error). Any other texture can be
+replaced by a `<hash>.png` in `assets/bios_textures/`; without one, JINC2
+filtering is used.
 
 ## Configuring Apps (`apps.ini`)
 

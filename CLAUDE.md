@@ -229,7 +229,9 @@ journalctl -p err -b --no-pager
 - **Menu recriado a partir da BIOS** (`src/bios_shell.py`): fundo, esferas, caixa do título, posições e tempos medidos rodando a `scph5501.bin` no `psxtrace` (`PAD=...` aperta botões). Tudo calculado na resolução da tela; só a fonte e o cursor são imagens. O menu da BIOS **não tem som**
 - **Banners gerados a cada boot** (`src/psx/banner.py`): porte do algoritmo da BIOS (`80048E20h`), bit a bit igual para a mesma semente
 - **Áudio da intro sintetizado em tempo real** (`src/psx/live_audio.py`): a SPU roda num processo à parte, adiantada, e o dispositivo lê da memória compartilhada; `assets/bios_intro.wav` removido
-- **Espera do disco = boot do Pi**: a tela da Sony segura até o systemd sair de "starting" (`intro.system_ready`, no máximo 60 s) e nunca menos que `[bios] disc_check_seconds` do `apps.ini` (4,8 s); depois são ~2,6 s da geração dos banners. Medido no Pi em 2026-12-24: launcher aos 9 s, sistema pronto aos 57 s
+- **Espera do disco = boot do Pi**: a tela da Sony segura até o systemd sair de "starting" (`intro.system_ready`, no máximo 60 s) e nunca menos que `[bios] disc_check_seconds` do `apps.ini` (0); depois são ~2,6 s da geração dos banners. Medido no Pi em 2026-12-24: launcher aos 9 s, sistema pronto aos 57 s
+- **Uma janela só** (`src/display.py`): intro e menu usam o mesmo renderer de GPU; a janela só fecha para abrir um app (libera o DRM)
+- **Logo em vetor** (`tools/vector_logo.py`): substitui o Real-ESRGAN, que entortava retas; o contorno é ajustado aos pixels da BIOS
 - **Dois itens por vez**, nos lugares da BIOS, com setas quando há mais acima/abaixo; o item que sai e o que entra esmaecem durante a rolagem
 - **Imagem em 4:3** (1440×1080 centrada), com a cor da borda estendida para os lados
 - **Navegação como na BIOS**: qualquer um dos quatro botões de ação confirma, sem dar a volta na lista; sair do launcher só pelo teclado (Esc)
@@ -332,7 +334,8 @@ systemd boot
 | `launcher.py`       | Entry point: detecta plataforma, configura SDL, encadeia intro → menu |
 | `src/config.py`     | Lê `apps.ini` → lista de `(label, command)`                           |
 | `src/intro.py`      | Espera do boot (`wait_system_ready`) e TTY (`hide_tty`)        |
-| `src/bios_intro.py` | Toca a intro da BIOS: replay no relógio, áudio, troca GPU→surface     |
+| `src/bios_intro.py` | Toca a intro da BIOS: replay no relógio, áudio, no renderer da janela |
+| `src/display.py`    | A janela única: desenha pela GPU (ou surface, se não houver)          |
 | `src/bios_shell.py` | Cena do menu da BIOS: fundo, esferas, banners, textos, cursor         |
 | `src/psx/`          | Modelos do PS1: `gpu.py` (VRAM nativa), `gpurender.py` (desenho na GPU), `hires.py` (fallback CPU), `spu.py`, `live_audio.py` (síntese ao vivo), `banner.py`, `textures.py`, `trace.py`, `replay.py` |
 | `src/controller.py` | SDL2 GameController API → enum `Action`; hotplug em runtime           |
@@ -344,7 +347,7 @@ systemd boot
 
 **Detecção de plataforma:** `IS_PI = os.path.exists("/dev/fb0")`. Quando `True`, ativa `SDL_VIDEODRIVER=kmsdrm`. Nunca setar variáveis SDL de Pi no ambiente de desenvolvimento.
 
-**Launch de apps:** `menu._launch()` faz `pygame.display.quit()` antes do subprocess (libera DRM) e `pygame.display.init()` ao retornar. Variáveis `SDL_*` são limpas do env passado ao subprocess.
+**Launch de apps:** `Display.close()` fecha a janela (`pygame.display.quit()`) antes do subprocess (libera DRM) e `open_display()` abre outra ao retornar. Variáveis `SDL_*` são limpas do env passado ao subprocess.
 
 **Prefixo `!` em apps.ini:** comando de sistema — o launcher chama `sys.exit(0)` após execução em vez de retornar ao menu.
 
@@ -370,7 +373,7 @@ Emuladores Wayland requerem `XDG_RUNTIME_DIR=/run/user/1000` e `XCURSOR_THEME=in
 | Asset                                         | Função                                               |
 | --------------------------------------------- | ---------------------------------------------------- |
 | `assets/bios_intro.trace`                     | Partitura da intro (GPU/SPU) gravada da BIOS         |
-| `assets/bios_textures/*.png`                  | Texturas HD do logo (Real-ESRGAN), por hash          |
+| `assets/bios_textures/*.png`                  | Texturas HD do logo (vetor), por hash                |
 | `assets/last_frame.png`                       | Sem uso desde 2026-12-24 (fundo calculado)           |
 | `assets/ps1-bios.jpg`                         | Sem uso desde 2026-12-24 (fundo calculado)           |
 | `assets/main-menu.png`                        | Sem uso desde 2026-12-24 (caixa desenhada)           |
