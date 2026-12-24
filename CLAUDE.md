@@ -374,12 +374,8 @@ Emuladores Wayland requerem `XDG_RUNTIME_DIR=/run/user/1000` e `XCURSOR_THEME=in
 | --------------------------------------------- | ---------------------------------------------------- |
 | `assets/bios_intro.trace`                     | Partitura da intro (GPU/SPU) gravada da BIOS         |
 | `assets/bios_textures/*.png`                  | Texturas HD do logo (vetor), por hash                |
-| `assets/last_frame.png`                       | Sem uso desde 2026-12-24 (fundo calculado)           |
-| `assets/ps1-bios.jpg`                         | Sem uso desde 2026-12-24 (fundo calculado)           |
-| `assets/main-menu.png`                        | Sem uso desde 2026-12-24 (caixa desenhada)           |
 | `assets/ps1_font_sheet.png` + `ps1_font.json` | Fonte PS1 bitmap                                     |
 | `assets/gamecontrollerdb.txt`                 | SDL_GameControllerDB (2200+ mapeamentos)             |
-| `assets/items-splash/*.png`                   | Sem uso desde 2026-12-24 (banners gerados)           |
 
 ### Convenções de commits
 
