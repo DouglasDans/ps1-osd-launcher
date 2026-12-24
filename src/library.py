@@ -22,7 +22,7 @@ log = logging.getLogger("ps1.library")
 FIELDS_PER_SECOND = 60
 FADE_FIELDS = 30
 SLIDE_FIELDS = 7
-WINDOW_FIELDS = 8
+WINDOW_FIELDS = 14
 
 
 class LibraryState:
@@ -135,7 +135,7 @@ class LibraryState:
     def tick(self) -> None:
         if self.fade:
             self.fade -= 1
-        self._window = min(max(self._window + (1 if self.picking else -1), 0), WINDOW_FIELDS)
+        self._window = min(max(self._window + (1 if self.picking and self.fade is None else -1), 0), WINDOW_FIELDS)
         self._tab_slide -= (self._tab_slide > 0) - (self._tab_slide < 0)
         self._row_slide -= (self._row_slide > 0) - (self._row_slide < 0)
 

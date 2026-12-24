@@ -28,13 +28,13 @@ _LEFT, _TOP, _RIGHT = 211, 222, 211 + COLUMNS * CELL
 _COVER, _COVER_SELECTED = 168, 204
 _TAB_Y, _TAB_SPACING, _TAB_SIZE = 125, 558, (400, 118)
 _FIRST_TAB_X = _LEFT + 191
-_TAB_OPACITY = 0.4  # of the systems that aren't selected
+_OTHER_OPACITY, _OTHER_SIZE = 0.4, 0.72  # of the systems and discs that aren't selected
 _BAR = (_LEFT, 918, _RIGHT - _LEFT, 76)
 _BAR_COLOR = (57, 57, 140)
 _WINDOW_W, _WINDOW_HEAD, _WINDOW_FOOT = 1080, 130, 50  # around the list of discs
 _DISC_H, _DISC_BANNER = 108, (640, 92)
 _DISCS_H = 700  # the most the list takes; more discs than fit get closer
-_SHADE = 170  # how dark the rest gets behind the window
+_SHADE = 90  # how dark the rest gets behind the window
 _PEG, _BAR_PEG = 16, 32  # spheres at the corners of the blocks and of the bar
 _CACHE = os.path.expanduser("~/.cache/ps1-osd-laucher/covers")
 
@@ -52,8 +52,8 @@ class LibraryScene:
         self._cache_dir = cache
         self._bar = pygame.Surface(self._size(_BAR[2], _BAR[3]))
         self._bar.fill(_BAR_COLOR)
-        self._shade = pygame.Surface(scene.size)
-        self._panels: dict[int, pygame.Surface] = {}  # by height
+        self._shade, self._panel = pygame.Surface((1, 1)), pygame.Surface((1, 1))  # stretched
+        self._panel.fill(_BAR_COLOR)
         self._pegs = {d: _to_surface(sphere(*self._size(d, d))) for d in (_PEG, _BAR_PEG)}
         self._up, self._down = (bios_shell.arrow((2.26 * self._u,) * 2, up) for up in (True, False))
         self._back, self._next = (pygame.transform.rotate(self._flat_arrow(), a) for a in (90, -90))
@@ -61,6 +61,7 @@ class LibraryScene:
         self._texts: dict[tuple, pygame.Surface] = {}
         self._banners: dict[str, pygame.Surface] = {}
         self._covers: dict[str, tuple[pygame.Surface, pygame.Surface]] = {}
+        self._disc_banner = _to_surface(generate(self._rand, *self._size(*_DISC_BANNER)))  # slow, so not on opening
 
     def _flat_arrow(self) -> pygame.Surface:
         """The list's arrow without the shadow, which would turn with it."""
@@ -78,9 +79,13 @@ class LibraryScene:
     def _xy(self, x: float, y: float) -> tuple[int, int]:
         return round(self._ox + x * self._u), round(self._oy + y * self._u)
 
-    def _center(self, display: Display, image: pygame.Surface, x: float, y: float, *light) -> None:
+    def _center(self, display: Display, image: pygame.Surface, x: float, y: float, opacity: int = 255,
+                level: int = 255, scale: float = 1.0) -> None:
         cx, cy = self._xy(x, y)
-        display.image(image, (cx - image.get_width() // 2, cy - image.get_height() // 2), *light)
+        w, h = image.get_size()
+        if scale != 1:
+            w, h = max(round(w * scale), 1), max(round(h * scale), 1)
+        display.image(image, (cx - w // 2, cy - h // 2), opacity, level, (w, h))
 
     # ------------------------------------------------------------ pictures
 
@@ -95,9 +100,9 @@ class LibraryScene:
             self._texts[key] = image.subsurface(box).copy() if box.w else image
         return self._texts[key]
 
-    def _banner(self, name: str, size: tuple[int, int] = _TAB_SIZE) -> pygame.Surface:
+    def _banner(self, name: str) -> pygame.Surface:
         if name not in self._banners:
-            self._banners[name] = _to_surface(generate(self._rand, *self._size(*size)))
+            self._banners[name] = _to_surface(generate(self._rand, *self._size(*_TAB_SIZE)))
         return self._banners[name]
 
     def loaded(self, game: Game) -> bool:
@@ -204,9 +209,9 @@ class LibraryScene:
         display.image(title, (self._xy(x + 34, 0)[0], middle - title.get_height() // 2), 255, level)
         display.image(count, (self._xy(x + w - 34, 0)[0] - count.get_width(), middle - count.get_height() // 2))
 
-        if window and games[selected].discs:
-            self._draw_window(display, games[selected], disc, window, level)
-        elif level == 255:
+        if games[selected].discs:  # even closed, so that its pictures are ready to open
+            self._draw_window(display, games[selected], disc, window)
+        if level == 255 and not window:
             column, row = selected % COLUMNS, selected // COLUMNS - first_row + row_shift
             self._draw_cursor(display, _LEFT + (column + 0.5) * CELL, _TOP + (row + 0.5) * CELL + 40)
 
@@ -215,52 +220,52 @@ class LibraryScene:
         cx, cy = self._xy(x, y)
         display.image(image, (cx + round(dx * self._k[0]), cy + round(dy * self._k[1])), opacity)
 
-    def _draw_window(self, display: Display, game: Game, disc: int, opening: float, level: int) -> None:
-        """The game's name and cover, and its discs to choose from."""
-        opacity = round(255 * opening)
-        display.image(self._shade, (0, 0), round(_SHADE * opening))
+    def _draw_window(self, display: Display, game: Game, disc: int, opening: float) -> None:
+        """The game's name and cover, and its discs to choose from. It opens from
+        the middle, and what is in it shows up once there is room."""
+        display.image(self._shade, (0, 0), round(_SHADE * opening), 255, display.size)
+        opening = 1 - (1 - opening) ** 2  # slows down as it gets there
 
         spacing = min(_DISC_H, _DISCS_H / len(game.discs))
         listed = max(spacing * len(game.discs), _COVER_SELECTED + 20)  # at least the cover's
         w, h = _WINDOW_W, _WINDOW_HEAD + listed + _WINDOW_FOOT
         x, y = (1920 - w) / 2, (1080 - h) / 2
-        size = self._size(w, h)
-        if size[1] not in self._panels:
-            self._panels[size[1]] = pygame.Surface(size)
-            self._panels[size[1]].fill(_BAR_COLOR)
-        display.image(self._panels[size[1]], self._xy(x, y), opacity)
+        half = h / 2 * opening
+        solid = min(round(255 * opening * 3), 255)
+        display.image(self._panel, self._xy(x, 540 - half), solid, 255, self._size(w, 2 * half))
         for px in (x, x + w):
-            for py in (y, y + h):
-                self._center(display, self._pegs[_BAR_PEG], px, py, opacity)
+            for py in (540 - half, 540 + half):
+                self._center(display, self._pegs[_BAR_PEG], px, py, solid)
 
-        self._center(display, self._text(game.title, 1.0, w - 120), 960, y + _WINDOW_HEAD / 2 + 5, opacity, level)
+        opacity = round(255 * max(opening * 4 - 3, 0))
+        self._center(display, self._text(game.title, 1.0, w - 120), 960, y + _WINDOW_HEAD / 2 + 5, opacity)
         middle = y + _WINDOW_HEAD + listed / 2
         if self.loaded(game):
-            self._center(display, self._covers[game.path][1], x + 190, middle, opacity, level)
+            self._center(display, self._covers[game.path][1], x + 190, middle, opacity)
         list_x = x + w - 60 - _DISC_BANNER[0] / 2
         for i, each in enumerate(game.discs):
             row_y = middle + (i - (len(game.discs) - 1) / 2) * spacing
-            light = opacity if i == disc else round(opacity * _TAB_OPACITY)
-            self._center(display, self._banner("(disc)", _DISC_BANNER), list_x, row_y, light, level)
-            text = self._text(each.label, 1.0 if i == disc else 0.85, _DISC_BANNER[0] - 60)
-            self._center(display, text, list_x, row_y, light, level)
-        if level == 255:
-            row_y = middle + (disc - (len(game.discs) - 1) / 2) * spacing
-            self._draw_cursor(display, list_x - _DISC_BANNER[0] / 2 - 15, row_y + 10, opacity)
+            light, scale = (1, 1) if i == disc else (_OTHER_OPACITY, _OTHER_SIZE)
+            text = self._text(each.label, 1.0, _DISC_BANNER[0] - 150)
+            for image in (self._disc_banner, text):
+                self._center(display, image, list_x, row_y, round(opacity * light), 255, scale)
+            if i == disc:  # at the end of the name, not to cover it
+                cursor = list_x + text.get_width() / self._u / 2, row_y
+        self._draw_cursor(display, *cursor, opacity)
 
     def _draw_tabs(self, display: Display, systems: list[System], system: int, shift: float) -> None:
-        """The selected system is always in the middle; the others, dimmer, slide past it."""
+        """The selected system is always in the middle; the others, smaller and dimmer, slide past it."""
         first = system - TABS // 2
         for i in range(max(first - 1, 0), min(first + TABS + 1, len(systems))):
             place = i - first + shift
-            opacity = 1 - (1 - _TAB_OPACITY) * min(abs(place - TABS // 2), 1)
-            opacity = round(255 * opacity * (1 - max(-place, place - (TABS - 1), 0)))
+            away = min(abs(place - TABS // 2), 1)
+            scale = 1 - (1 - _OTHER_SIZE) * away
+            opacity = round(255 * (1 - (1 - _OTHER_OPACITY) * away) * (1 - max(-place, place - (TABS - 1), 0)))
             if opacity <= 0:
                 continue
             x, name = _FIRST_TAB_X + place * _TAB_SPACING, systems[i].name
-            self._center(display, self._banner(name), x, _TAB_Y, opacity)
-            text = self._text(name, 1.12, 384) if i == system else self._text(name, 0.85, 320)
-            self._center(display, text, x, _TAB_Y, opacity)
+            for image in (self._banner(name), self._text(name, 1.12, 384)):
+                self._center(display, image, x, _TAB_Y, opacity, 255, scale)
         if not shift:
             if first > 0:
                 self._center(display, self._back, _LEFT - 55, _TAB_Y)

@@ -60,3 +60,17 @@ class _Silent:
         pass
 
     wait_ready = start = stop = lambda self, *a: True
+
+
+def test_stretches_an_image_the_same_way_in_both(display):
+    plain = Display(pygame.Surface((960, 540)))
+    dot = pygame.Surface((1, 1))
+    dot.fill((57, 57, 140))
+    for d in (display, plain):
+        d.image(_image((0, 0, 0, 255)), (0, 0), size=(300, 300))
+        d.image(dot, (100, 100), 128, 255, (50, 20))
+
+    screen = display.renderer.to_surface()
+    for at in ((101, 101), (148, 118), (151, 110), (299, 299)):
+        assert screen.get_at(at)[:3] == pytest.approx(plain.surface.get_at(at)[:3], abs=2)
+    assert screen.get_at((125, 110))[2] == pytest.approx(70, abs=2)

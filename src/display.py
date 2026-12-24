@@ -27,9 +27,14 @@ class Display:
         # by the surface itself, which the entry keeps alive
         self._textures: dict[int, tuple[pygame.Surface, video.Texture]] = {}
 
-    def image(self, image: pygame.Surface, pos: tuple[int, int], opacity: int = 255, level: int = 255) -> None:
-        """Draws an image that never changes. opacity and level (brightness) go from 0 to 255."""
+    def image(self, image: pygame.Surface, pos: tuple[int, int], opacity: int = 255, level: int = 255,
+              size: tuple[int, int] | None = None) -> None:
+        """Draws an image that never changes. opacity and level (brightness) go
+        from 0 to 255; size stretches it."""
+        size = size or image.get_size()
         if self.renderer is None:
+            if size != image.get_size():
+                image = pygame.transform.smoothscale(image.convert(32, pygame.SRCALPHA), size)
             if level < 255:
                 image = image.copy()
                 image.fill((level, level, level, 255), special_flags=pygame.BLEND_RGBA_MULT)
@@ -37,13 +42,14 @@ class Display:
             self.surface.blit(image, pos)
             return
         if id(image) not in self._textures:
-            texture = video.Texture.from_surface(self.renderer, image)
+            texture = video.Texture(self.renderer, image.get_size(), static=True, scale_quality=1)
+            texture.update(image.convert(32, pygame.SRCALPHA))
             texture.blend_mode = _BLEND
             self._textures[id(image)] = image, texture
         texture = self._textures[id(image)][1]
         texture.alpha = opacity
         texture.color = (level, level, level)
-        self.renderer.blit(texture, pygame.Rect(pos, image.get_size()))
+        self.renderer.blit(texture, pygame.Rect(pos, size))
 
     def present(self) -> None:
         if self.renderer is None:

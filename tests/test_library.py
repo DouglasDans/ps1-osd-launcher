@@ -275,9 +275,36 @@ def test_window_with_discs_fits_the_screen(display, scene, monkeypatch, count):
     center = scene._center
     monkeypatch.setattr(scene, "_center", lambda d, image, x, y, *a: (places.append((x, y)), center(d, image, x, y, *a)))
     scene.load(game)
-    scene._draw_window(display, game, count - 1, 1.0, 255)
+    scene._draw_window(display, game, count - 1, 1.0)
 
     assert all(0 < x < 1920 and 0 < y < 1080 for x, y in places)
+
+
+def test_window_opens_without_new_pictures(display, scene, monkeypatch):
+    """Making them takes long enough on the Pi to be seen as a flash."""
+    system = System("S", [_discs()], "S")
+    scene.load(system.games[0])
+    used = set()
+    image = display.image
+    monkeypatch.setattr(display, "image", lambda im, *a: (used.add(id(im)), image(im, *a)))
+    scene.draw(display, [system], system=0, selected=0, first_row=0)
+    ready = set(used)
+    scene.draw(display, [system], system=0, selected=0, first_row=0, window=0.5)
+    scene.draw(display, [system], system=0, selected=0, first_row=0, window=1.0, disc=1)
+
+    assert used == ready
+
+
+def test_window_closes_while_the_game_opens(with_discs):
+    with_discs.confirm()
+    for _ in range(WINDOW_FIELDS):
+        with_discs.tick()
+    with_discs.confirm()
+    while not with_discs.faded:
+        with_discs.tick()
+
+    assert with_discs.view()["window"] == 0
+    assert with_discs.chosen == with_discs.game.discs[0]
 
 
 def test_circle_leaves_the_library(display, scene, state, monkeypatch):
@@ -301,16 +328,18 @@ def test_selected_system_is_always_in_the_middle(display, scene, monkeypatch):
         assert dict(names)["ABCDE"[selected]] == 960
 
 
-def test_only_the_selected_system_is_bright(display, scene, monkeypatch):
+def test_only_the_selected_system_is_large_and_bright(display, scene, monkeypatch):
     light = {}
     monkeypatch.setattr(scene, "_banner", lambda name: name)
     monkeypatch.setattr(scene, "_text", lambda *a: "text")
-    monkeypatch.setattr(scene, "_center", lambda d, image, x, y, opacity=255: light.update({image: opacity}))
+    monkeypatch.setattr(scene, "_center", lambda d, image, x, y, *a: light.update({image: a}))
     systems = [_system(name, 1) for name in "ABC"]
 
     scene._draw_tabs(display, systems, 1, 0)
-    assert light["B"] == 255
-    assert light["A"] == light["C"] < 128
+    assert light["B"] == (255, 255, 1)
+    assert light["A"] == light["C"]
+    opacity, _, scale = light["A"]
+    assert opacity < 128 and scale < 0.8
 
     scene._draw_tabs(display, systems, 1, 0.5)  # halfway from A to B
     assert light["A"] == light["B"]
