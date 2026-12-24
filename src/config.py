@@ -24,7 +24,7 @@ def load_apps(ini_path: str) -> list[tuple[str, str]]:
 # How long the empty drive takes to answer the BIOS, at least: at power-on it
 # also waits for the system to finish booting. The Sony screen holds for that
 # long, plus the ~2.6s the BIOS spends generating its menu banners.
-DEFAULT_DISC_CHECK = 4.8
+DEFAULT_DISC_CHECK = 0.0
 
 
 def load_disc_check(ini_path: str) -> float:
