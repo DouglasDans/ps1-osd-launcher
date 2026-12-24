@@ -5,8 +5,9 @@ Every position, size and color below is what the BIOS sends to the GPU in its
 screenshot: the background, the spheres and the title box are gradients
 computed per pixel, the banners are generated on every boot with the shell's
 own algorithm (src.psx.banner), and the texts use the HD version of the BIOS
-font. The original has two items (y 232 and 332); a longer list goes on with
-the same spacing and scrolls.
+font. The original has two items (y 232 and 332). A longer list shows two at a
+time in those same places and scrolls; the arrows above and below, which tell
+that there is more, are ours.
 """
 
 import math
@@ -28,10 +29,12 @@ _SPHERES = ((97, 15, 104, 104), (239, 319, 120, 120), (174, 66, 79, 79), (207, 3
 _SPHERE_TEXELS, _SPHERE_CENTER, _SPHERE_RADIUS, _SPHERE_LIGHT = 120, 60.5, 59.0, 48.5
 
 ITEM_X, ITEM_Y, ITEM_SPACING = 160, 232, 100  # centers
-VISIBLE_ITEMS = 3
+VISIBLE_ITEMS = 2
 _BANNER = (216, 70)
 _TEXT_H = 24
 SELECTED_SCALE = 1.25
+_ARROW = (26, 13)
+_ARROW_UP_Y, _ARROW_DOWN_Y = 178, 386  # centers, clear of the banners
 CURSOR_SIZE = (42, 32)
 _CURSOR_TEXELS = (4, 4, 28, 28)  # where the arrow is in its 31x31 texel sprite
 _CURSOR_HD_BOX = (2, 2, 96, 96)  # where it is in assets/cursor.png
@@ -145,6 +148,19 @@ class Lettering:
         return out
 
 
+def arrow(scale: float, up: bool) -> pygame.Surface:
+    """A white triangle with the texts' drop shadow."""
+    w, h = _ARROW
+    fine = scale * 4  # drawn larger and reduced, for smooth edges
+    base, tip = (h, 0) if up else (0, h)
+    big = pygame.Surface((round((w + _SHADOW) * fine), round((h + _SHADOW) * fine)), pygame.SRCALPHA)
+    big.fill((*_SHADOW_COLOR, 0))
+    for d, color in ((_SHADOW, _SHADOW_COLOR), (0, (255, 255, 255))):
+        pygame.draw.polygon(big, color, [((x + d) * fine, (y + d) * fine)
+                                         for x, y in ((0, base), (w, base), (w / 2, tip))])
+    return pygame.transform.smoothscale(big, (round((w + _SHADOW) * scale), round((h + _SHADOW) * scale)))
+
+
 class Scene:
     def __init__(self, size: tuple[int, int], names: list[str], font_sheet: str, font_json: str,
                  cursor_path: str, seed: int) -> None:
@@ -167,6 +183,7 @@ class Scene:
         self._texts = [(letters.item(n.upper(), self.k), letters.item(n.upper(), self.k * SELECTED_SCALE))
                        for n in names]
         self._cursor = self._make_cursor(cursor_path)
+        self._arrows = arrow(self.k, up=True), arrow(self.k, up=False)
 
     # --------------------------------------------------------- coordinates
 
@@ -219,22 +236,33 @@ class Scene:
         """The menu with the items from `first` on.
 
         grown: the item in the selected size. cursor: the sprite's position in
-        BIOS pixels. shift: vertical offset of the list while it scrolls.
+        BIOS pixels. shift: vertical offset of the list while it scrolls; the
+        item that leaves and the one that comes in fade on the way.
         dim: (item, 0-128), brightness of a confirmed item's text."""
         screen.blit(self._empty, (0, 0))
-        slots = range(first, min(first + VISIBLE_ITEMS, len(self._texts)))
-        for i in slots:
-            y = ITEM_Y + (i - first) * ITEM_SPACING + shift
+        last = first + VISIBLE_ITEMS - 1
+        rows = []  # (item, y, opacity)
+        for i in range(max(first - 1, 0), min(last + 2, len(self._texts))):
+            row = i - first + shift / ITEM_SPACING
+            opacity = 1 - max(-row, row - (VISIBLE_ITEMS - 1), 0)
+            if opacity > 0:
+                rows.append((i, ITEM_Y + row * ITEM_SPACING, round(opacity * 255)))
+        for i, y, opacity in rows:
+            self._banners[i].set_alpha(opacity)
             screen.blit(self._banners[i], self._xy(ITEM_X - _BANNER[0] / 2, y - _BANNER[1] / 2 - 1))
-        for i in slots:
-            y = ITEM_Y + (i - first) * ITEM_SPACING + shift
+        for i, y, opacity in rows:
             text = self._texts[i][i == grown]
             if dim is not None and dim[0] == i:
                 level = min(dim[1] * 2, 255)
                 text = text.copy()
                 text.fill((level, level, level, 255), special_flags=pygame.BLEND_RGBA_MULT)
+            text.set_alpha(opacity)
             x, cy = self._xy(ITEM_X + 0.5, y)
             screen.blit(text, (x - text.get_width() // 2, cy - text.get_height() // 2))
+        up, down = self._arrows
+        for image, y, more in ((up, _ARROW_UP_Y, first > 0), (down, _ARROW_DOWN_Y, last < len(self._texts) - 1)):
+            if more and not shift:  # out of the way of the items that scroll by
+                screen.blit(image, self._xy(ITEM_X - _ARROW[0] / 2, y - _ARROW[1] / 2))
         if cursor is not None:
-            arrow, (dx, dy) = self._cursor
-            screen.blit(arrow, self._xy(cursor[0] + dx, cursor[1] + dy))
+            arrow_image, (dx, dy) = self._cursor
+            screen.blit(arrow_image, self._xy(cursor[0] + dx, cursor[1] + dy))

@@ -79,7 +79,7 @@ def test_longer_list_scrolls_to_keep_the_selection_visible():
     state = MenuState(6)
     for _ in range(3):
         state.move(1)
-    assert (state.first, state.selected) == (1, 3)
+    assert (state.first, state.selected) == (2, 3)
     assert state.shift == bios_shell.ITEM_SPACING
 
     for _ in range(menu.SLIDE_FIELDS):
@@ -100,6 +100,48 @@ def test_any_face_button_confirms(button, monkeypatch):
 
 
 # ----------------------------------------------------------------- picture
+
+
+@pytest.fixture
+def long_list(screen):
+    return menu.make_scene(screen.get_size(), [(n, "") for n in "ABCD"], seed=1)
+
+
+def _pictures(scene, screen, **view):
+    """Whether something is drawn over the bare scene at the arrows and the two rows."""
+    scene.draw(screen, **view)
+    boxes = {"up": (147, 172, 26, 12), "down": (147, 380, 26, 12), "row1": (60, 215, 200, 34),
+             "row2": (60, 315, 200, 34), "row3": (60, 415, 200, 34)}
+    drawn = set()
+    for name, box in boxes.items():
+        r = scene._rect(*box)
+        if screen.subsurface(r).copy().get_buffer().raw != scene._empty.subsurface(r).copy().get_buffer().raw:
+            drawn.add(name)
+    return drawn
+
+
+def test_two_items_at_a_time_and_arrows_where_there_is_more(long_list, screen):
+    assert _pictures(long_list, screen, first=0) == {"row1", "row2", "down"}
+    assert _pictures(long_list, screen, first=1) == {"up", "row1", "row2", "down"}
+    assert _pictures(long_list, screen, first=2) == {"up", "row1", "row2"}
+
+
+def test_arrows_step_aside_while_the_list_scrolls(long_list, screen):
+    # a tenth of the way in, no item reaches the upper arrow yet
+    assert "up" not in _pictures(long_list, screen, first=1, shift=-bios_shell.ITEM_SPACING * 0.1)
+
+
+def test_two_items_have_no_arrows_like_the_original(scene, screen):
+    assert _pictures(scene, screen, first=0) == {"row1", "row2"}
+
+
+def test_items_fade_in_and_out_while_the_list_scrolls(long_list, screen):
+    # halfway, the item that leaves is still seen above and the new one comes from below
+    halfway = _pictures(long_list, screen, first=1, shift=bios_shell.ITEM_SPACING / 2)
+    long_list.draw(screen, first=1, shift=bios_shell.ITEM_SPACING / 2)
+
+    assert [round(b.get_alpha() / 255, 1) for b in long_list._banners[:3]] == [0.5, 1.0, 0.5]
+    assert "row1" in halfway
 
 
 def test_background_fills_a_wide_screen_without_bars(screen, scene):
