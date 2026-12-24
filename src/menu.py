@@ -9,6 +9,8 @@ background is left. The BIOS menu makes no sound.
 
 import logging
 import os
+import re
+import shutil
 import subprocess
 import sys
 import time
@@ -108,12 +110,19 @@ def show_background(screen: pygame.Surface, scene: bios_shell.Scene) -> None:
     pygame.display.flip()
 
 
+def _ignore_input() -> None:
+    """Presses don't count while the items aren't up, but a controller plugged
+    in meanwhile still has to be opened."""
+    for event in pygame.event.get():
+        controller.get_action(event)
+
+
 def hold_background(screen: pygame.Surface, scene: bios_shell.Scene, since: float | None = None) -> None:
     """The background alone for as long as the shell shows it (from `since`, perf_counter)."""
     show_background(screen, scene)
     end = (time.perf_counter() if since is None else since) + BACKGROUND_FIELDS / FIELDS_PER_SECOND
     while (left := end - time.perf_counter()) > 0:
-        pygame.event.get()
+        _ignore_input()
         time.sleep(min(left, 0.01))
 
 
@@ -138,9 +147,8 @@ def run(screen: pygame.Surface, apps: list[tuple[str, str]], scene: bios_shell.S
 
         if state.faded:
             hold_background(screen, scene)
-            screen = _launch(apps[state.selected][1])
+            screen = _launch(*apps[state.selected])
             hold_background(screen, scene)
-            pygame.event.clear()
             state.fade, state.grown, shown = None, None, None
             continue
 
@@ -153,19 +161,30 @@ def run(screen: pygame.Surface, apps: list[tuple[str, str]], scene: bios_shell.S
         clock.tick(FIELDS_PER_SECOND)
 
 
-def _launch(cmd: str) -> pygame.Surface:
+def _journal_tag(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+
+
+def _launch_argv(name: str, cmd: str) -> list[str]:
+    # systemd-cat dá exec no comando: o returncode é o do app, e o stdout/stderr
+    # vai pro journal com a tag do app (journalctl -t duckstation) em vez de python3.
+    return ["systemd-cat", "-t", _journal_tag(name), "--", "sh", "-c", cmd]
+
+
+def _launch(name: str, cmd: str) -> pygame.Surface:
     quit_after = cmd.startswith("!")
     if quit_after:
         cmd = cmd[1:]
 
-    log.info("Lançando: %s", cmd)
+    log.info("Lançando: app=%s cmd=%s", name, cmd)
     pygame.display.quit()
 
     clean_env = {k: v for k, v in os.environ.items() if not k.startswith("SDL_")}
+    argv = _launch_argv(name, cmd) if shutil.which("systemd-cat") else ["sh", "-c", cmd]
     t0 = time.monotonic()
-    result = subprocess.run(cmd, shell=True, env=clean_env)
+    result = subprocess.run(argv, env=clean_env)
     elapsed = time.monotonic() - t0
-    log.info("App encerrado: returncode=%d, duração=%.1fs", result.returncode, elapsed)
+    log.info("App encerrado: app=%s returncode=%d duração=%.1fs", name, result.returncode, elapsed)
 
     if quit_after:
         sys.exit(0)
@@ -175,4 +194,5 @@ def _launch(cmd: str) -> pygame.Surface:
     screen = pygame.display.set_mode((WIDTH, HEIGHT), flags)
     pygame.mouse.set_visible(False)
     pygame.event.clear()
+    controller.reopen()
     return screen

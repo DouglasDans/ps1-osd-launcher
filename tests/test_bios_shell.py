@@ -139,7 +139,7 @@ def test_confirmed_text_ends_black(screen, scene):
 
 def test_menu_fades_launches_and_comes_back(screen, monkeypatch):
     launched = []
-    monkeypatch.setattr(menu, "_launch", lambda cmd: (launched.append(cmd), screen)[1])
+    monkeypatch.setattr(menu, "_launch", lambda name, cmd: (launched.append((name, cmd)), screen)[1])
     monkeypatch.setattr(menu, "BACKGROUND_FIELDS", 1)
     actions = iter([[pygame.K_DOWN], [pygame.K_RETURN]] + [[]] * 40 + [[pygame.K_ESCAPE]])
     monkeypatch.setattr(controller, "_last_ms", {})
@@ -154,4 +154,4 @@ def test_menu_fades_launches_and_comes_back(screen, monkeypatch):
 
     menu.run(screen, [("A", "run-a"), ("B", "run-b")])
 
-    assert launched == ["run-b"]
+    assert launched == [("B", "run-b")]
