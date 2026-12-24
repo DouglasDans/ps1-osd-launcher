@@ -118,20 +118,22 @@ def show_background(display: Display, scene: bios_shell.Scene) -> None:
     display.present()
 
 
-def _ignore_input() -> None:
+def _ignore_input() -> bool:
     """Presses don't count while the items aren't up, but a controller plugged
-    in meanwhile still has to be opened."""
-    for event in pygame.event.get():
-        controller.get_action(event)
+    in meanwhile still has to be opened. True if it was asked to quit."""
+    return Action.QUIT in [controller.get_action(event) for event in pygame.event.get()]
 
 
 def hold_background(display: Display, scene: bios_shell.Scene) -> None:
     """The background alone for as long as the shell shows it."""
     show_background(display, scene)
     end = time.perf_counter() + BACKGROUND_FIELDS / FIELDS_PER_SECOND
+    quitting = False
     while (left := end - time.perf_counter()) > 0:
-        _ignore_input()
+        quitting |= _ignore_input()
         time.sleep(min(left, 0.01))
+    if quitting:
+        pygame.event.post(pygame.event.Event(pygame.QUIT))  # for whoever comes next
 
 
 def run(display: Display, apps: list[tuple[str, str]], scene: bios_shell.Scene | None = None) -> None:

@@ -30,6 +30,8 @@ _last_ms: dict = {}
 # O pygame-ce fecha o controle quando o objeto é coletado (o pygame original
 # segurava uma referência interna) — guardamos as nossas.
 _controllers: list = []
+_QUIT_BUTTONS = {7, 8}  # SDL_CONTROLLER_BUTTON_LEFTSTICK e RIGHTSTICK: L3 + R3
+_held: set[tuple[int, int]] = set()  # (controle, botão) dos _QUIT_BUTTONS apertados agora
 
 
 def init() -> None:
@@ -50,6 +52,7 @@ def reopen() -> None:
     enquanto o display é fechado e reaberto; sem isso o menu fica surdo.
     """
     _controllers.clear()
+    _held.clear()  # o que foi solto durante o app não chegou aqui
     _open_all()
     log.info("Controles reabertos na volta do app: %d", len(_controllers))
 
@@ -70,6 +73,18 @@ def get_action(event: pygame.event.Event, can_go_back: bool = False) -> Action |
         if sdl2_ctrl.is_controller(event.device_index):
             _controllers.append(sdl2_ctrl.Controller(event.device_index))
             log.info("Controle conectado: índice=%d", event.device_index)
+        return None
+
+    # L3 + R3 juntos, no mesmo controle, fecham o launcher em qualquer tela
+    if event.type in (pygame.CONTROLLERBUTTONDOWN, pygame.CONTROLLERBUTTONUP) and event.button in _QUIT_BUTTONS:
+        pad = getattr(event, "instance_id", 0)
+        if event.type == pygame.CONTROLLERBUTTONUP:
+            _held.discard((pad, event.button))
+            return None
+        _held.add((pad, event.button))
+        if all((pad, button) in _held for button in _QUIT_BUTTONS):
+            log.info("L3 + R3: fechando o launcher")
+            return Action.QUIT
         return None
 
     action = None

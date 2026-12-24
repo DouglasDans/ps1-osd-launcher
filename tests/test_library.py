@@ -364,3 +364,17 @@ def test_psp_game_shows_its_icon_or_else_the_cover(scene, tmp_path, monkeypatch)
     scene.load(other)
     big = scene._covers[other.path][1]
     assert big.get_at(big.get_rect().center)[0] > 150
+
+
+def test_quitting_in_the_library_closes_the_launcher(display, monkeypatch):
+    """The background between the screens must not lose it."""
+    monkeypatch.setattr(controller, "_held", set())
+    monkeypatch.setattr(controller, "_last_ms", {})
+    monkeypatch.setattr(menu.games, "load_systems", lambda path: [_system("A", 3)])
+    shelf = menu._Shelf(menu.make_scene(display.size, [("Games", "")], seed=1))
+    pygame.event.clear()
+    for button in (7, 8):
+        pygame.event.post(pygame.event.Event(pygame.CONTROLLERBUTTONDOWN, button=button, instance_id=0))
+
+    shelf.open(display)
+    assert pygame.event.peek(pygame.QUIT)

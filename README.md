@@ -150,6 +150,7 @@ command line, and closing it comes back to the library.
 | L1 / R1 (PgUp / PgDn) | change system |
 | Cross, square (Enter) | open |
 | Circle, triangle (Esc) | back to the menu |
+| L3 + R3 together | close the launcher, back to the terminal (on any screen) |
 
 `games.ini` describes the systems, one section each; its comments list the
 options. The library is read again every time it opens:
@@ -279,7 +280,7 @@ On WSL with WSLg, a normal pygame window opens. On the Pi, it uses KMSDRM direct
 |---------------|--------------|------------|----------|
 | Navigate      | D-pad ↑↓     | D-pad ↑↓   | ↑↓       |
 | Confirm       | X, O, □ or △ | A, B, X, Y | Enter    |
-| Quit          | —            | —          | Escape   |
+| Quit          | L3 + R3      | LS + RS    | Escape   |
 
 Works with any controller in [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB).
 
