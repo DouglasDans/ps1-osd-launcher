@@ -6,14 +6,17 @@ upscaling emulator would (output resolution, progressive, true color;
 textures replaced by HD versions when available, JINC2-filtered otherwise).
 They are drawn by the graphics card (src.psx.gpurender) when SDL can open a
 renderer on the display, or on the CPU (src.psx.hires) otherwise. The jingle
-is synthesized ahead of time from the same trace by src.psx.spu
-(assets/bios_intro.wav) and played as a single sound.
+is synthesized from the same trace while it plays (src.psx.live_audio).
 
-The trace ends where the BIOS cuts from the Sony screen to its menu. Its
-purple background (without the menu) can be held for a while after the cut,
-with the end of the jingle still sounding; the caller stops the audio with
-stop_audio() when its own menu shows up. The display is left as a plain
-surface again (pygame.display.get_surface()), showing that background.
+The Sony screen holds while the BIOS waits for the drive: disc_check is how
+long the (empty) drive takes to answer. The BIOS then needs ~2.6s more to
+generate its menu banners and cuts to the menu; the trace ends at that cut,
+with the end of the jingle still sounding. The caller stops the audio with
+stop_audio(). The display is left as a plain surface again
+(pygame.display.get_surface()).
+
+The picture keeps the console's 4:3 proportions. Its edges are a flat color,
+which is extended to the sides of a wider screen.
 """
 
 import logging
@@ -26,6 +29,7 @@ from pygame._sdl2 import video
 from src.psx import replay, textures
 from src.psx.gpurender import RendererGPU, close_renderer, display_flags, open_renderer
 from src.psx.hires import HiResGPU
+from src.psx.live_audio import LiveAudio
 from src.psx.spu import SAMPLE_RATE
 from src.psx.trace import load
 
@@ -34,44 +38,64 @@ log = logging.getLogger("ps1.bios_intro")
 # the Sony screen is 640x480 (interlaced on the console)
 _NATIVE_W, _NATIVE_H = 640, 480
 
+_live: LiveAudio | None = None
 
-def play(screen: pygame.Surface, trace_path: str, audio_path: str,
+
+def picture_size(screen_size: tuple[int, int]) -> tuple[int, int]:
+    """The largest 4:3 picture that fits the screen."""
+    w, h = screen_size
+    scale = min(w / _NATIVE_W, h / _NATIVE_H)
+    return round(_NATIVE_W * scale), round(_NATIVE_H * scale)
+
+
+def play(screen: pygame.Surface, trace_path: str, audio_path: str | None = None,
          resolution: tuple[int, int] | None = None, texture_filter: str = "jinc2",
          background: str | None = None, background_seconds: float = 0.0,
-         textures_dir: str | None = None, use_gpu: bool = True) -> bool:
+         textures_dir: str | None = None, use_gpu: bool = True, disc_check: float = 0.0) -> bool:
     """Plays the intro up to the cut to the BIOS menu, then shows background
     for background_seconds. Returns False when the trace isn't available, so
     the caller can fall back to something else.
 
+    audio_path is a recording to play instead of synthesizing the jingle.
+    disc_check is how many seconds the drive takes to answer "no disc".
     textures_dir holds HD texture replacements (src.psx.textures).
     resolution is the internal rendering resolution of the CPU renderer
-    (default: the screen's); a lower one is scaled up to the screen."""
+    (default: the picture's); a lower one is scaled up to the screen."""
     if not os.path.exists(trace_path):
         log.warning("Trace da intro não encontrado: %s", trace_path)
         return False
     try:
-        trace = load(trace_path)
+        trace = replay.with_disc_check(load(trace_path), disc_check)
     except (OSError, ValueError):
         log.exception("Trace da intro inválido: %s", trace_path)
         return False
 
+    global _live
+    stop_audio()
+    if audio_path is None:  # starts synthesizing while the textures load
+        _live = LiveAudio(trace_path, trace, disc_check)
     size, flags = screen.get_size(), display_flags(screen)
     hd = textures.load(textures_dir) if textures_dir else {}
     renderer = open_renderer(screen) if use_gpu else None
     if renderer is not None:
-        w, h = size
-        gpu = RendererGPU(renderer, size, texture_filter=texture_filter, replacements=hd)
+        w, h = picture_size(size)
+        gpu = RendererGPU(renderer, (w, h), screen_size=size, texture_filter=texture_filter, replacements=hd)
     else:
-        w, h = resolution or size
+        w, h = resolution or picture_size(size)
         gpu = HiResGPU(scale=(w / _NATIVE_W, h / _NATIVE_H), texture_filter=texture_filter, replacements=hd)
     t0 = time.perf_counter()
     gpu.prepare(trace)
     log.info("Reproduzindo intro da BIOS: %d fields, %dx%d na %s, %d texturas HD, filtro %s (preparo %.2fs)",
              len(trace.fields), w, h, "GPU" if renderer else "CPU", len(hd), texture_filter,
              time.perf_counter() - t0)
-    sound = _load_sound(audio_path)
-    if sound:
-        sound.play()
+    if _live is not None:
+        if not _live.wait_ready():
+            log.warning("Síntese de áudio lenta para começar")
+        _live.start()
+    else:
+        sound = _load_sound(audio_path)
+        if sound:
+            sound.play()
 
     if renderer is not None:
         _run(trace, gpu, gpu.show)
@@ -100,6 +124,10 @@ def play(screen: pygame.Surface, trace_path: str, audio_path: str,
 
 def stop_audio() -> None:
     """Silences the jingle and frees the audio device for the apps."""
+    global _live
+    if _live is not None:
+        _live.stop()
+        _live = None
     if pygame.mixer.get_init():
         pygame.mixer.quit()
 
@@ -134,9 +162,11 @@ def _load_sound(path: str) -> pygame.mixer.Sound | None:
 def _blit(screen: pygame.Surface, image) -> None:
     h, w = image.shape[:2]
     surf = pygame.image.frombuffer(image, (w, h), "RGB")
-    if (w, h) != screen.get_size():
-        surf = pygame.transform.smoothscale(surf, screen.get_size())
-    screen.blit(surf, (0, 0))
+    size = picture_size(screen.get_size())
+    if (w, h) != size:
+        surf = pygame.transform.smoothscale(surf, size)
+    screen.fill(image[0, 0].tolist())  # the flat edge color, extended to the sides
+    screen.blit(surf, ((screen.get_width() - size[0]) // 2, (screen.get_height() - size[1]) // 2))
     pygame.display.flip()
 
 

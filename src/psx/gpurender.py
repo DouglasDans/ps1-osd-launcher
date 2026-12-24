@@ -73,9 +73,14 @@ def _texture(renderer: video.Renderer, rgba: np.ndarray, linear: bool) -> video.
 
 class RendererGPU(GPU):
     def __init__(self, renderer: video.Renderer, size: tuple[int, int], texture_filter: str = "jinc2",
-                 replacements: dict[str, np.ndarray] | None = None) -> None:
+                 replacements: dict[str, np.ndarray] | None = None,
+                 screen_size: tuple[int, int] | None = None) -> None:
+        """size is the picture's; it is centered on a screen_size display."""
         self.r = renderer
         self.out_size = size
+        screen_w, screen_h = screen_size or size
+        self.out_pos = ((screen_w - size[0]) // 2, (screen_h - size[1]) // 2)
+        self.backdrop = (0, 0, 0)  # last color that covered the whole width
         self.sx, self.sy = size[0] / 640, size[1] / 480
         self.texture_filter = texture_filter
         self.replacements = replacements or {}
@@ -163,6 +168,8 @@ class RendererGPU(GPU):
         (x0, y0), (x1, _), (_, y2), _ = v
         if x1 - x0 >= 1024 or y2 - y0 >= 512:
             return
+        if x1 - x0 >= self.display_size()[0]:
+            self.backdrop = tuple(color)
         area = self._clip_to_area()
         rect = self._rect(x0, y0, x1, y2).move(-area.x, -area.y)
         self.r.draw_blend_mode = _BLEND_NONE
@@ -263,11 +270,11 @@ class RendererGPU(GPU):
         r = self.r
         r.target = None
         r.set_viewport(None)
-        r.draw_color = (0, 0, 0, 255)
+        r.draw_color = (0, 0, 0, 255) if self.display_off else (*self.backdrop, 255)
         r.clear()
         if not self.display_off:
             self.canvas.blend_mode = _BLEND_NONE
-            r.blit(self.canvas, pygame.Rect((0, 0), self.out_size), self._display_rect())
+            r.blit(self.canvas, pygame.Rect(self.out_pos, self.out_size), self._display_rect())
         r.present()
         r.target = self.canvas
 
