@@ -198,3 +198,13 @@ def test_menu_fades_launches_and_comes_back(screen, monkeypatch):
     menu.run(Display(screen), [("A", "run-a"), ("B", "run-b")])
 
     assert launched == [("B", "run-b")]
+
+
+def test_lettering_has_the_characters_missing_from_the_sheet(screen):
+    letters = bios_shell.Lettering(menu.PS1_FONT_SHEET, menu.PS1_FONT_JSON)
+
+    def pixels(text):
+        return pygame.image.tobytes(letters.white(text, (2, 2)), "RGBA")
+
+    assert pixels("5") != pixels("6")  # the sheet has a second 6 in its place
+    assert letters.width("'") > 0

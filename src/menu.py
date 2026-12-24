@@ -17,9 +17,10 @@ import time
 
 import pygame
 
-from src import bios_shell, controller
+from src import bios_shell, controller, games, library
 from src.controller import Action
 from src.display import Display, open_display
+from src.library_shell import LibraryScene
 
 log = logging.getLogger("ps1.menu")
 
@@ -28,6 +29,9 @@ IS_PI = os.path.exists("/dev/fb0")
 PS1_FONT_SHEET = "assets/ps1_font_sheet.png"
 PS1_FONT_JSON = "assets/ps1_font.json"
 CURSOR_PATH = "assets/cursor.png"
+
+GAMES_INI = "games.ini"
+GAMES = "@games"  # apps.ini: the item that opens the library instead of a command
 
 WIDTH, HEIGHT = 1920, 1080
 FIELDS_PER_SECOND = 60
@@ -133,6 +137,7 @@ def hold_background(display: Display, scene: bios_shell.Scene) -> None:
 def run(display: Display, apps: list[tuple[str, str]], scene: bios_shell.Scene | None = None) -> None:
     scene = scene or make_scene(display.size, apps)
     state = MenuState(len(apps), scene.visible)
+    shelf: _Shelf | None = None
     clock = pygame.time.Clock()
     shown = None
 
@@ -151,8 +156,12 @@ def run(display: Display, apps: list[tuple[str, str]], scene: bios_shell.Scene |
 
         if state.faded:
             hold_background(display, scene)
-            display.close()
-            display = _launch(*apps[state.selected])
+            if apps[state.selected][1] == GAMES:
+                shelf = shelf or _Shelf(scene)
+                display = shelf.open(display)
+            else:
+                display.close()
+                display = _launch(*apps[state.selected])
             hold_background(display, scene)
             state.fade, state.grown, shown = None, None, None
             continue
@@ -164,6 +173,29 @@ def run(display: Display, apps: list[tuple[str, str]], scene: bios_shell.Scene |
             shown = view
         state.tick()
         clock.tick(FIELDS_PER_SECOND)
+
+
+class _Shelf:
+    """The game library, as it was left the last time."""
+
+    def __init__(self, scene: bios_shell.Scene) -> None:
+        self._menu_scene = scene
+        self._scene = LibraryScene(scene, PS1_FONT_SHEET, PS1_FONT_JSON, int.from_bytes(os.urandom(4), "little"))
+        self._state = library.LibraryState()
+
+    def open(self, display: Display) -> Display:
+        """Shows it until the user goes back to the menu; every game returns here."""
+        while True:
+            self._state.update(games.load_systems(GAMES_INI))
+            if not self._state.systems:
+                return display
+            game = library.choose(display, self._scene, self._state)
+            hold_background(display, self._menu_scene)
+            if game is None:
+                return display
+            display.close()
+            display = _launch(self._state.current.log_tag, game.command)
+            hold_background(display, self._menu_scene)
 
 
 def _journal_tag(name: str) -> str:

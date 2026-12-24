@@ -91,6 +91,31 @@ def sphere(width: int, height: int) -> np.ndarray:
     return np.clip(np.rint(np.dstack([rgb, alpha])), 0, 255).astype(np.uint8)
 
 
+# outline of a 5 on the 164x240 box of the sheet's 3: points, and curves as (control, control, end)
+_FIVE = ((28, 0), (150, 0), (150, 46), (74, 46), (71, 86), ((122, 80), (162, 108), (162, 158)),
+         ((162, 212), (118, 240), (58, 240)), ((40, 240), (22, 236), (8, 230)), (17, 187),
+         ((30, 193), (42, 196), (56, 196)), ((90, 196), (110, 184), (110, 160)), ((110, 134), (84, 122), (22, 132)))
+
+
+def _five(three: pygame.Surface) -> pygame.Surface:
+    ink = three.get_bounding_rect(min_alpha=128)
+    fine = 4  # drawn larger and reduced, for smooth edges
+    kx, ky = ink.w / 164 * fine, ink.h / 240 * fine
+    points: list[tuple[float, float]] = []
+    for step in _FIVE:
+        if isinstance(step[0], tuple):
+            curve = np.array((points[-1], *step), dtype=float)
+            t = np.linspace(0, 1, 17)[1:, None]
+            points += map(tuple, (1 - t) ** 3 * curve[0] + 3 * (1 - t) ** 2 * t * curve[1]
+                          + 3 * (1 - t) * t ** 2 * curve[2] + t ** 3 * curve[3])
+        else:
+            points.append(step)
+    big = pygame.Surface((three.get_width() * fine, three.get_height() * fine), pygame.SRCALPHA)
+    big.fill((255, 255, 255, 0))
+    pygame.draw.polygon(big, (255, 255, 255), [(ink.x * fine + x * kx, ink.y * fine + y * ky) for x, y in points])
+    return pygame.transform.smoothscale(big, three.get_size())
+
+
 Scale = tuple[float, float]  # output pixels per BIOS pixel, across and down
 
 
@@ -103,16 +128,29 @@ class Lettering:
 
     def _glyph(self, ch: str) -> pygame.Surface:
         if ch not in self._tight:
-            g = self._font.glyphs[ch]
+            g = self._sheet_glyph(ch)
             box = g.get_bounding_rect(min_alpha=128)
             self._tight[ch] = g.subsurface((box.x, 0, box.w, g.get_height()))
         return self._tight[ch]
+
+    def _sheet_glyph(self, ch: str) -> pygame.Surface:
+        """The sheet has no apostrophe, its hyphen is too high for capitals, and
+        where the 5 should be there is another 6."""
+        if ch == "5":
+            return _five(self._font.glyphs["3"])
+        if ch not in "'-":
+            return self._font.glyphs[ch]
+        source = self._font.glyphs["," if ch == "'" else "-"]
+        ink, tall = source.get_bounding_rect(min_alpha=128), self._font.glyphs["H"].get_bounding_rect(min_alpha=128)
+        out = pygame.Surface((source.get_width(), max(source.get_height(), tall.bottom)), pygame.SRCALPHA)
+        out.blit(source, (ink.x, tall.y if ch == "'" else tall.centery - ink.h // 2), ink)
+        return out
 
     def _layout(self, text: str) -> tuple[list[tuple[str, float]], float]:
         """Letters with their x, and the total width, in BIOS pixels."""
         placed, x, previous = [], 0.0, None
         for ch in text:
-            if ch not in self._font.glyphs:
+            if ch not in self._font.glyphs and ch != "'":
                 if placed:
                     x += _WORD_GAP - (_LETTER_GAP if previous else 0)
                 previous = None

@@ -16,6 +16,10 @@ GAMECONTROLLERDB = os.path.join(
 class Action(Enum):
     UP = auto()
     DOWN = auto()
+    LEFT = auto()
+    RIGHT = auto()
+    PREVIOUS = auto()
+    NEXT = auto()
     CONFIRM = auto()
     BACK = auto()
     QUIT = auto()
@@ -56,7 +60,8 @@ def _open_all() -> None:
             _controllers.append(sdl2_ctrl.Controller(i))
 
 
-def get_action(event: pygame.event.Event) -> Action | None:
+def get_action(event: pygame.event.Event, can_go_back: bool = False) -> Action | None:
+    """can_go_back: circle and triangle leave the screen instead of confirming."""
     if event.type == pygame.QUIT:
         return Action.QUIT
 
@@ -75,6 +80,14 @@ def get_action(event: pygame.event.Event) -> Action | None:
             action = Action.UP
         elif event.key == pygame.K_DOWN:
             action = Action.DOWN
+        elif event.key == pygame.K_LEFT:
+            action = Action.LEFT
+        elif event.key == pygame.K_RIGHT:
+            action = Action.RIGHT
+        elif event.key == pygame.K_PAGEUP:
+            action = Action.PREVIOUS
+        elif event.key == pygame.K_PAGEDOWN:
+            action = Action.NEXT
         elif event.key == pygame.K_RETURN:
             action = Action.CONFIRM
         elif event.key == pygame.K_ESCAPE:
@@ -88,6 +101,16 @@ def get_action(event: pygame.event.Event) -> Action | None:
             action = Action.UP
         elif event.button == 12:   # SDL_CONTROLLER_BUTTON_DPAD_DOWN
             action = Action.DOWN
+        elif event.button == 13:   # SDL_CONTROLLER_BUTTON_DPAD_LEFT
+            action = Action.LEFT
+        elif event.button == 14:   # SDL_CONTROLLER_BUTTON_DPAD_RIGHT
+            action = Action.RIGHT
+        elif event.button == 9:   # SDL_CONTROLLER_BUTTON_LEFTSHOULDER
+            action = Action.PREVIOUS
+        elif event.button == 10:   # SDL_CONTROLLER_BUTTON_RIGHTSHOULDER
+            action = Action.NEXT
+        elif can_go_back and event.button in (1, 3):  # B/Y
+            action = Action.BACK
         elif event.button in (0, 1, 2, 3):  # A/B/X/Y: na BIOS qualquer um dos quatro confirma
             action = Action.CONFIRM
 

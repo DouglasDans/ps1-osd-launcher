@@ -137,6 +137,34 @@ longer list scrolls, with arrows where there is more.
 title over the sides of a widescreen TV and shows three items at a time; `no`
 keeps the positions of the BIOS, with two. Sizes and background are the same.
 
+## The Game Library
+
+The `Games` item (`Games = @games` in `apps.ini`) opens a library modeled on the
+memory card screen of the BIOS: the cards at the top are the systems, the blocks
+are the games and the bar has the name of the selected one. Each game opens by
+command line, and closing it comes back to the library.
+
+| Button | |
+|---|---|
+| D-pad | choose a game |
+| L1 / R1 (PgUp / PgDn) | change system |
+| Cross, square (Enter) | open |
+| Circle, triangle (Esc) | back to the menu |
+
+`games.ini` describes the systems, one section each; its comments list the
+options. The library is read again every time it opens:
+
+- a new file in a system's `folder` shows up by itself;
+- a RetroArch playlist that isn't in the file gets a tab of its own;
+- a new system or emulator is a new section with its `folder`, `extensions` and
+  `command`.
+
+Covers come from DuckStation and from RetroArch's thumbnails, reduced once and
+kept in `~/.cache/ps1-osd-laucher/covers`. A game without one shows its name.
+
+`src/games.py` reads the games, `src/library.py` has the behavior and
+`src/library_shell.py` the picture.
+
 ## Regenerating the Assets
 
 The generated files are versioned in `assets/`, so the Pi gets them with the

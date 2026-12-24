@@ -1,0 +1,184 @@
+import pygame
+import pytest
+
+from src import controller, library, menu
+from src.controller import Action
+from src.display import Display
+from src.games import Game, System
+from src.library import FADE_FIELDS, LibraryState
+from src.library_shell import COLUMNS, LibraryScene
+
+
+def _system(name: str, count: int) -> System:
+    return System(name, [Game(f"{name} {i}", f"/{name}/{i}", f"open {name} {i}") for i in range(count)], name)
+
+
+@pytest.fixture
+def state():
+    state = LibraryState()
+    state.update([_system("A", 30), _system("B", 9), _system("C", 1), _system("D", 3)])
+    return state
+
+
+# -------------------------------------------------------------- navigation
+
+
+def test_moves_stop_at_the_ends(state):
+    state.move(-1)
+    assert state.selected == 0
+    state.move(-COLUMNS)
+    assert state.selected == 0
+    for _ in range(40):
+        state.move(1)
+    assert state.selected == 29
+
+
+def test_down_reaches_a_shorter_last_row(state):
+    state.change_system(1)
+    state.move(5)
+    state.move(COLUMNS)
+    assert state.selected == 8
+    state.move(COLUMNS)
+    assert state.selected == 8
+
+
+def test_rows_scroll_to_keep_the_game_on_screen(state):
+    for _ in range(3):
+        state.move(COLUMNS)
+    assert (state.first_row, state.view()["row_shift"]) == (1, 1)
+    for _ in range(library.SLIDE_FIELDS):
+        state.tick()
+    assert state.view()["row_shift"] == 0
+
+
+def test_tabs_scroll_and_do_not_wrap(state):
+    state.change_system(-1)
+    assert state.system == 0
+    for _ in range(5):
+        state.change_system(1)
+    assert (state.system, state.first_tab) == (3, 1)
+
+
+def test_each_system_remembers_its_game(state):
+    state.move(4)
+    state.change_system(1)
+    assert state.selected == 0
+    state.change_system(-1)
+    assert state.selected == 4
+
+
+def test_new_games_do_not_move_the_selection(state):
+    state.change_system(1)
+    state.move(3)
+    chosen = state.game
+    b = _system("B", 9)
+    state.update([_system("New", 2), System("B", [Game("First", "/new", "x"), *b.games], "B")])
+
+    assert (state.current.name, state.game) == ("B", chosen)
+
+
+def test_system_that_is_gone_goes_back_to_the_first(state):
+    state.change_system(1)
+    state.update([_system("A", 1)])
+
+    assert (state.system, state.selected) == (0, 0)
+
+
+def test_chosen_game_fades_before_it_opens(state):
+    state.confirm()
+    state.move(1)
+    assert state.selected == 0  # too late to change
+    for _ in range(FADE_FIELDS):
+        assert not state.faded
+        state.tick()
+    assert state.faded and state.view()["level"] == 0
+
+
+# ----------------------------------------------------------------- buttons
+
+
+@pytest.mark.parametrize("button, action", [
+    (0, Action.CONFIRM), (1, Action.BACK), (2, Action.CONFIRM), (3, Action.BACK),
+    (9, Action.PREVIOUS), (10, Action.NEXT), (13, Action.LEFT), (14, Action.RIGHT)])
+def test_buttons_in_the_library(monkeypatch, button, action):
+    monkeypatch.setattr(controller, "_last_ms", {})
+    monkeypatch.setattr(controller.pygame.time, "get_ticks", lambda: 1000)
+    event = pygame.event.Event(pygame.CONTROLLERBUTTONDOWN, button=button)
+
+    assert controller.get_action(event, can_go_back=True) is action
+
+
+# ------------------------------------------------------------------ screen
+
+
+@pytest.fixture
+def display(monkeypatch):
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    pygame.display.init()
+    yield Display(pygame.display.set_mode((960, 540)))
+    pygame.display.quit()
+
+
+@pytest.fixture
+def scene(display, tmp_path):
+    shell = menu.make_scene(display.size, [("Games", "")], seed=1)
+    return LibraryScene(shell, menu.PS1_FONT_SHEET, menu.PS1_FONT_JSON, 1, str(tmp_path / "cache"))
+
+
+def _cover_game(tmp_path, color) -> Game:
+    image = pygame.Surface((300, 300))
+    image.fill(color)
+    pygame.image.save(image, str(tmp_path / "cover.png"))
+    return Game("Red", "/red", "open", str(tmp_path / "cover.png"))
+
+
+def test_cover_fills_its_block_and_is_cached(display, scene, tmp_path):
+    system = System("S", [Game("No cover", "/none", "x"), _cover_game(tmp_path, (200, 30, 30))], "S")
+    for game in system.games:
+        scene.load(game)
+    scene.draw(display, [system], system=0, selected=0, first_tab=0, first_row=0)
+
+    color = display.surface.get_at(scene._xy(211 + 214 * 1.5, 222 + 107))[:3]
+    assert color == pytest.approx((200, 30, 30), abs=6)  # each scaling rounds down a little
+    assert len(list((tmp_path / "cache").iterdir())) == 1
+
+
+def test_unreadable_cover_becomes_a_block_with_the_name(scene, tmp_path):
+    (tmp_path / "bad.png").write_text("not a picture")
+    game = Game("Name", "/x", "x", str(tmp_path / "bad.png"))
+    scene.load(game)
+
+    assert scene.loaded(game)
+
+
+def test_library_opens_games_and_returns_to_itself(display, monkeypatch):
+    """Menu > Games > a game > back to the library, on the same game > back to the menu."""
+    opened, screens = [], []
+    systems = [_system("A", 3)]
+
+    def choose(display, scene, state):
+        screens.append(state.selected)
+        if len(screens) == 1:
+            state.move(2)
+            return state.game
+        return None
+
+    monkeypatch.setattr(menu.games, "load_systems", lambda path: systems)
+    monkeypatch.setattr(menu.library, "choose", choose)
+    monkeypatch.setattr(menu, "hold_background", lambda *a: None)
+    monkeypatch.setattr(menu, "_launch", lambda name, cmd: opened.append((name, cmd)) or display)
+    monkeypatch.setattr(display, "close", lambda: None)
+
+    shelf = menu._Shelf(menu.make_scene(display.size, [("Games", "")], seed=1))
+    assert shelf.open(display) is display
+    assert opened == [("A", "open A 2")]
+    assert screens == [0, 2]
+
+
+def test_circle_leaves_the_library(display, scene, state, monkeypatch):
+    monkeypatch.setattr(controller, "_last_ms", {})
+    monkeypatch.setattr(controller.pygame.time, "get_ticks", lambda: 1000)
+    pygame.event.clear()
+    pygame.event.post(pygame.event.Event(pygame.CONTROLLERBUTTONDOWN, button=1))
+
+    assert library.choose(display, scene, state) is None
