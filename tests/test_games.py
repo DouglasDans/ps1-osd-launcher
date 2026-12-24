@@ -140,3 +140,11 @@ def test_unreadable_playlist_still_shows_the_folder(library):
     system, = library.load(f"[GBA]\nplaylist = None\nfolder = {library.root}/roms\nextensions = gba\ncore = good.so\n")
 
     assert [g.title for g in system.games] == ["Game"]
+
+
+def test_systems_are_in_alphabetical_order(library):
+    library.rom("Game.x")
+    entry = f"folder = {library.root}/roms\nextensions = x\ncommand = open {{rom}}\n"
+    systems = library.load(f"[PSP]\n{entry}[Arcade]\n{entry}[game Boy]\n{entry}")
+
+    assert [s.name for s in systems] == ["Arcade", "game Boy", "PSP"]

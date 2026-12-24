@@ -45,7 +45,8 @@ def clean_title(name: str) -> str:
 
 
 def load_systems(ini_path: str) -> list[System]:
-    """The systems that have games, in the order of the file; then RetroArch's other playlists."""
+    """The systems that have games, in alphabetical order; RetroArch's playlists that
+    aren't in the file count too."""
     ini = configparser.ConfigParser(interpolation=None)
     try:
         read = ini.read(ini_path)
@@ -73,6 +74,7 @@ def load_systems(ini_path: str) -> list[System]:
             continue
         if games:
             systems.append(System(name, games, section.get("log") or name))
+    systems.sort(key=lambda system: system.name.casefold())
     log.info("Biblioteca: %s", ", ".join(f"{s.name} ({len(s.games)})" for s in systems) or "nenhum jogo encontrado")
     return systems
 
