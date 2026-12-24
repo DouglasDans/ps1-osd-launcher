@@ -62,24 +62,22 @@ ps1-osd-launcher/
 ├── requirements.txt          # Python dependencies
 ├── install.sh                # Pi installation script
 ├── assets/
-│   ├── ps1-bios.jpg          # Menu background
 │   ├── bios_intro.trace      # Sony intro recorded from the BIOS (see below)
-│   ├── bios_intro.wav        # Its jingle, pre-rendered from the trace
 │   ├── bios_textures/        # HD logo textures (Real-ESRGAN)
-│   ├── last_frame.png        # Purple BIOS background shown after the intro
-│   ├── gamecontrollerdb.txt  # SDL2 controller mappings
-│   └── fonts/
-│       └── PressStart2P.ttf  # Menu font
+│   ├── ps1_font_sheet.png    # HD version of the BIOS font
+│   ├── cursor.png            # HD version of the BIOS cursor
+│   └── gamecontrollerdb.txt  # SDL2 controller mappings
 ├── src/
 │   ├── config.py             # apps.ini reader
-│   ├── bios_intro.py         # Plays the BIOS intro (replayed video + pre-rendered audio)
+│   ├── bios_intro.py         # Plays the BIOS intro (replayed video + live audio)
+│   ├── bios_shell.py         # The BIOS main menu scene
 │   ├── psx/                  # PS1 GPU/SPU software models + trace replay
-│   ├── intro.py              # Intro video playback (fallback)
+│   ├── intro.py              # Boot wait and TTY handling
 │   ├── controller.py         # Normalized controller input (SDL2)
 │   └── menu.py               # OSD menu renderer
 ├── tools/
 │   ├── psxtrace/             # Minimal PS1 emulator that records the BIOS intro
-│   └── make_bios_intro.sh    # Builds psxtrace, writes assets/bios_intro.{trace,wav}
+│   └── make_bios_intro.sh    # Builds psxtrace, writes assets/bios_intro.trace
 └── systemd/
     └── ps1-osd-launcher.service
 ```
@@ -94,8 +92,7 @@ steps:
 1. **Record** — `tools/psxtrace` is a small PS1 machine (R3000A CPU, DMA,
    timers, interrupts, a CD drive with no disc) that boots the BIOS and
    records every GPU command and SPU register/RAM write, with timestamps.
-   The drive keeps "spinning up" for a while before reporting no disc, like a
-   real one, so the BIOS itself holds the Sony screen; the recording ends
+   The recording marks where the BIOS asks the drive for a disc and ends
    where it cuts to its menu (plus the SPU tail: the shell keys the jingle
    off and lets the reverb fade).
 2. **Replay** — `src/psx/gpu.py` keeps the PS1 GPU's VRAM (uploads, CLUT
@@ -106,21 +103,40 @@ steps:
    filtered with JINC2 (pre-filtered before the intro starts) or replaced by
    HD versions (see below).
    `src/psx/spu.py` synthesizes the audio like the SPU (ADPCM, gaussian
-   interpolation, ADSR, reverb with FIR resampling). The audio is
-   pre-rendered to a WAV when the trace is recorded; at the cut the launcher
-   switches to the purple BIOS background and then the menu.
+   interpolation, ADSR, reverb with FIR resampling) while the intro plays, in
+   a process of its own (`src/psx/live_audio.py`).
+
+**Waiting for the disc.** A real drive takes a while to conclude that there is
+no disc, and the BIOS holds the Sony screen until then. Set it in `apps.ini`,
+from 0 to 12 (the BIOS itself gives up after 12s):
+
+```ini
+[bios]
+disc_check_seconds = 4.8
+```
+
+The BIOS then takes another ~2.6s to generate its menu banners before the cut.
+
+## The Menu
+
+`src/bios_shell.py` draws the main menu of the SCPH-5501 with the positions,
+colors and timing measured by running the BIOS in `psxtrace` (`PAD=...` presses
+buttons). It is computed at the screen resolution, not a screenshot. The
+splashes behind the items are random, new on every boot: `src/psx/banner.py`
+is a port of the generator in the BIOS, and gives the same shapes for the same
+seed. Like the original, the menu makes no sound.
+
+## Regenerating the Assets
 
 The generated files are versioned in `assets/`, so the Pi gets them with the
 usual `git pull`; nothing has to be built there. To regenerate them from a
 BIOS dump (a C compiler and `make` are needed):
 
 ```bash
-tools/make_bios_intro.sh scph5501.bin   # writes assets/bios_intro.{trace,wav}
-CD_SPINUP=2 tools/make_bios_intro.sh scph5501.bin   # shorter wait on the logo
+tools/make_bios_intro.sh scph5501.bin   # writes assets/bios_intro.trace
 ```
 
-Without the trace, the launcher goes straight to the purple BIOS background;
-without the WAV, the intro plays silently.
+Without the trace, the launcher goes straight to the menu.
 
 **HD textures.** Like DuckStation's texture replacement packs, the
 logo textures can be swapped for upscaled versions, drawn with bilinear
@@ -223,8 +239,8 @@ On WSL with WSLg, a normal pygame window opens. On the Pi, it uses KMSDRM direct
 | Action        | PS           | Xbox       | Keyboard |
 |---------------|--------------|------------|----------|
 | Navigate      | D-pad ↑↓     | D-pad ↑↓   | ↑↓       |
-| Confirm       | X (Cross)    | A          | Enter    |
-| Back / Quit   | O (Circle)   | B          | Escape   |
+| Confirm       | X, O, □ or △ | A, B, X, Y | Enter    |
+| Quit          | —            | —          | Escape   |
 
 Works with any controller in [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB).
 

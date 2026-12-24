@@ -223,6 +223,15 @@ journalctl -p err -b --no-pager
 
 > Qualquer mudança importante — código, configuração, hardware, infraestrutura — deve ser registrada aqui com data e motivação.
 
+### 2026-12-24
+
+- **Menu recriado a partir da BIOS** (`src/bios_shell.py`): fundo, esferas, caixa do título, posições e tempos medidos rodando a `scph5501.bin` no `psxtrace` (`PAD=...` aperta botões). Tudo calculado na resolução da tela; só a fonte e o cursor são imagens. O menu da BIOS **não tem som**
+- **Banners gerados a cada boot** (`src/psx/banner.py`): porte do algoritmo da BIOS (`80048E20h`), bit a bit igual para a mesma semente
+- **Áudio da intro sintetizado em tempo real** (`src/psx/live_audio.py`): a SPU roda num processo à parte, adiantada, e o dispositivo lê da memória compartilhada; `assets/bios_intro.wav` removido
+- **Espera do disco configurável**: `[bios] disc_check_seconds` no `apps.ini` (padrão 4,8 s; a BIOS desiste em 12 s). A tela da Sony segura por isso + ~2,6 s de geração dos banners. Não depende mais de regravar com `CD_SPINUP`
+- **Imagem em 4:3** (1440×1080 centrada), com a cor da borda estendida para os lados
+- **Navegação como na BIOS**: qualquer um dos quatro botões de ação confirma, sem dar a volta na lista; sair do launcher só pelo teclado (Esc)
+
 ### 2026-10-11
 
 - **Intro da Sony recriada a partir da BIOS** (substitui o `intro.mp4`): `tools/psxtrace` (C) emula um PS1 mínimo, boota a `scph5501.bin` com o drive fechado sem disco e grava a "partitura" — comandos de GPU e escritas na SPU — até a BIOS cortar pro menu. O launcher **não roda a BIOS**: só reproduz a partitura (`assets/bios_intro.trace`), o jingle pré-renderizado (`assets/bios_intro.wav`) e as texturas HD do logo (`assets/bios_textures/`, Real-ESRGAN `x4plus-anime`). Tudo versionado: o Pi recebe pronto no `git pull`
@@ -303,8 +312,8 @@ journalctl -p err -b --no-pager
 systemd boot
  ├── ps1-osd-update.service  →  git pull  →  (restart launcher — bug: falha por polkit)
  └── ps1-osd-laucher.service →  python3 launcher.py
-                                      ├── intro da BIOS: replay da partitura na GPU (renderer SDL)
-                                      │     └── fundo roxo (last_frame.png) por 1 s
+                                      ├── intro da BIOS: replay da partitura na GPU, som sintetizado ao vivo
+                                      │     └── espera do disco (apps.ini), corte, fundo azul por 32 quadros
                                       └── pygame OSD menu (KMSDRM)
                                             ├── lê apps.ini
                                             ├── navegação por controle
@@ -320,11 +329,12 @@ systemd boot
 | ------------------- | --------------------------------------------------------------------- |
 | `launcher.py`       | Entry point: detecta plataforma, configura SDL, encadeia intro → menu |
 | `src/config.py`     | Lê `apps.ini` → lista de `(label, command)`                           |
-| `src/intro.py`      | Splash, espera do boot (`wait_system_ready`) e TTY (`hide_tty`)        |
-| `src/bios_intro.py` | Toca a intro da BIOS: replay no relógio, áudio, fundo roxo, troca GPU→surface |
-| `src/psx/`          | Modelos do PS1: `gpu.py` (VRAM nativa), `gpurender.py` (desenho na GPU), `hires.py` (fallback CPU), `spu.py`, `textures.py`, `trace.py`, `replay.py` |
+| `src/intro.py`      | Espera do boot (`wait_system_ready`) e TTY (`hide_tty`)        |
+| `src/bios_intro.py` | Toca a intro da BIOS: replay no relógio, áudio, troca GPU→surface     |
+| `src/bios_shell.py` | Cena do menu da BIOS: fundo, esferas, banners, textos, cursor         |
+| `src/psx/`          | Modelos do PS1: `gpu.py` (VRAM nativa), `gpurender.py` (desenho na GPU), `hires.py` (fallback CPU), `spu.py`, `live_audio.py` (síntese ao vivo), `banner.py`, `textures.py`, `trace.py`, `replay.py` |
 | `src/controller.py` | SDL2 GameController API → enum `Action`; hotplug em runtime           |
-| `src/menu.py`       | Loop principal: render, navegação, launch de apps                     |
+| `src/menu.py`       | Estado do menu (um passo por quadro), navegação, launch de apps       |
 | `src/ps1_font.py`   | Renderer de sprite sheet da fonte PS1 (PNG + JSON de metadados)       |
 | `src/logger.py`     | Logging hierárquico `ps1.*` com RotatingFileHandler + stderr          |
 
@@ -336,7 +346,7 @@ systemd boot
 
 **Prefixo `!` em apps.ini:** comando de sistema — o launcher chama `sys.exit(0)` após execução em vez de retornar ao menu.
 
-**Animação de slide:** controlada por `slide_start` (timestamp pygame ms) e `slide_dir` (±1). `SLIDE_DURATION = 120ms`. Sem estado adicional entre frames.
+**Animação de slide:** `MenuState` conta `SLIDE_FIELDS = 7` quadros (~120 ms) e `shift` desloca a lista. É nossa: a BIOS só tem dois itens e nunca rola.
 
 **Controller hotplug:** `CONTROLLERDEVICEADDED` tratado no mesmo loop do menu — conectar controle com launcher aberto funciona sem reiniciar.
 
@@ -358,14 +368,13 @@ Emuladores Wayland requerem `XDG_RUNTIME_DIR=/run/user/1000` e `XCURSOR_THEME=in
 | Asset                                         | Função                                               |
 | --------------------------------------------- | ---------------------------------------------------- |
 | `assets/bios_intro.trace`                     | Partitura da intro (GPU/SPU) gravada da BIOS         |
-| `assets/bios_intro.wav`                       | Jingle pré-renderizado da partitura                  |
 | `assets/bios_textures/*.png`                  | Texturas HD do logo (Real-ESRGAN), por hash          |
-| `assets/last_frame.png`                       | Fundo roxo da BIOS (sem menu) após a intro           |
-| `assets/ps1-bios.jpg`                         | Background do menu (1920×1080)                       |
-| `assets/main-menu.png`                        | Logo "Memory Card" do BIOS PS1 original              |
+| `assets/last_frame.png`                       | Sem uso desde 2026-12-24 (fundo calculado)           |
+| `assets/ps1-bios.jpg`                         | Sem uso desde 2026-12-24 (fundo calculado)           |
+| `assets/main-menu.png`                        | Sem uso desde 2026-12-24 (caixa desenhada)           |
 | `assets/ps1_font_sheet.png` + `ps1_font.json` | Fonte PS1 bitmap                                     |
 | `assets/gamecontrollerdb.txt`                 | SDL_GameControllerDB (2200+ mapeamentos)             |
-| `assets/items-splash/*.png`                   | Banners de fundo dos itens do menu                   |
+| `assets/items-splash/*.png`                   | Sem uso desde 2026-12-24 (banners gerados)           |
 
 ### Convenções de commits
 
