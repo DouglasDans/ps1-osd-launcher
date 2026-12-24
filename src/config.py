@@ -54,5 +54,5 @@ def load_stretch(ini_path: str, screen: str) -> bool:
 
 
 def load_use_sides(ini_path: str) -> bool:
-    """[bios] menu_uses_sides: the list and the title at the edges of the screen."""
+    """[bios] menu_uses_sides: the menu layout for widescreen."""
     return _load_flag(ini_path, "menu_uses_sides")

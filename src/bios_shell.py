@@ -35,7 +35,12 @@ _BANNER = (216, 70)
 _TEXT_H = 24
 SELECTED_SCALE = 1.25
 _ARROW = (26, 13)
-_ARROW_UP_Y, _ARROW_DOWN_Y = 178, 386  # centers, clear of the banners
+_ARROW_GAP = 54  # from the center of the item next to it, clear of the banner
+
+# The layout for widescreen, in pixels of a 1920x1080 screen: the list where the
+# launcher had it before the BIOS menu, and the title with a margin like its own.
+_WIDE_LIST_LEFT, _WIDE_LIST_Y, _WIDE_TITLE_RIGHT = 210, 320, 100  # _Y: center of the first item
+WIDE_VISIBLE_ITEMS = 3
 CURSOR_SIZE = (42, 32)
 _CURSOR_TEXELS = (4, 4, 28, 28)  # where the arrow is in its 31x31 texel sprite
 _CURSOR_HD_BOX = (2, 2, 96, 96)  # where it is in assets/cursor.png
@@ -170,14 +175,21 @@ class Scene:
                  cursor_path: str, seed: int, stretch: bool = False,
                  use_sides: bool = False) -> None:
         """stretch fills the screen, like a 4:3 console on a widescreen TV.
-        use_sides moves the list and the title out to the edges of the screen, as
-        far from them as the BIOS puts them from the edges of its 4:3 picture."""
+        use_sides is the layout for widescreen: the list and the title over the
+        sides of the 4:3 picture, and one more item."""
         self.size = size
         kx, ky = size[0] / NATIVE_W, size[1] / NATIVE_H
         self.k = (kx, ky) if stretch else (min(kx, ky),) * 2
         self.ox = (size[0] - NATIVE_W * self.k[0]) / 2
         self.oy = (size[1] - NATIVE_H * self.k[1]) / 2
-        self.side = self.ox / self.k[0] if use_sides else 0.0  # in BIOS pixels
+        self.visible = VISIBLE_ITEMS
+        self._list_at, self._title_at = (ITEM_X, ITEM_Y), _TITLE_POS  # first item's center; corner
+        if use_sides:
+            self.visible = WIDE_VISIBLE_ITEMS
+            left, y = self._bios_xy(_WIDE_LIST_LEFT, _WIDE_LIST_Y)
+            right, _ = self._bios_xy(1920 - _WIDE_TITLE_RIGHT, 0)
+            self._list_at = left + _BANNER[0] / 2, y
+            self._title_at = right - _TITLE_SIZE[0], _TITLE_POS[1]
         rand = BiosRand(seed)
         letters = Lettering(font_sheet, font_json)
 
@@ -201,6 +213,11 @@ class Scene:
     def _xy(self, x: float, y: float) -> tuple[int, int]:
         return round(self.ox + x * self.k[0]), round(self.oy + (y - _TOP) * self.k[1])
 
+    def _bios_xy(self, x: float, y: float) -> tuple[float, float]:
+        """A position on a 1920x1080 screen, in BIOS pixels."""
+        return ((x * self.size[0] / 1920 - self.ox) / self.k[0],
+                (y * self.size[1] / 1080 - self.oy) / self.k[1] + _TOP)
+
     def _rect(self, x: float, y: float, w: float, h: float) -> pygame.Rect:
         x0, y0 = self._xy(x, y)
         x1, y1 = self._xy(x + w, y + h)
@@ -218,7 +235,7 @@ class Scene:
         return pygame.image.frombuffer(rgb.tobytes(), (w, h), "RGB")
 
     def _title(self, letters: Lettering) -> None:
-        left, top = _TITLE_POS[0] + self.side, _TITLE_POS[1]
+        left, top = self._title_at
         box = self._rect(left, top, *_TITLE_SIZE)
         x = (np.arange(box.w) + 0.5) / box.w * _TITLE_SIZE[0] - _TITLE_SIZE[0] / 2
         y = (np.arange(box.h) + 0.5) / box.h * _TITLE_SIZE[1] - _TITLE_SIZE[1] / 2
@@ -252,18 +269,19 @@ class Scene:
         """The menu with the items from `first` on.
 
         grown: the item in the selected size. cursor: the sprite's position in
-        BIOS pixels, on its 4:3 picture. shift: vertical offset of the list while it scrolls; the
-        item that leaves and the one that comes in fade on the way.
+        BIOS pixels, for a list where the BIOS has it. shift: vertical offset of
+        the list while it scrolls; the item that leaves and the one that comes in
+        fade on the way.
         dim: (item, 0-128), brightness of a confirmed item's text."""
         display.image(self._empty, (0, 0))
-        item_x = ITEM_X - self.side
-        last = first + VISIBLE_ITEMS - 1
+        item_x, item_y = self._list_at
+        last = first + self.visible - 1
         rows = []  # (item, y, opacity)
         for i in range(max(first - 1, 0), min(last + 2, len(self._texts))):
             row = i - first + shift / ITEM_SPACING
-            opacity = 1 - max(-row, row - (VISIBLE_ITEMS - 1), 0)
+            opacity = 1 - max(-row, row - (self.visible - 1), 0)
             if opacity > 0:
-                rows.append((i, ITEM_Y + row * ITEM_SPACING, round(opacity * 255)))
+                rows.append((i, item_y + row * ITEM_SPACING, round(opacity * 255)))
         for i, y, opacity in rows:
             display.image(self._banners[i], self._xy(item_x - _BANNER[0] / 2, y - _BANNER[1] / 2 - 1), opacity)
         for i, y, opacity in rows:
@@ -272,9 +290,10 @@ class Scene:
             x, cy = self._xy(item_x + 0.5, y)
             display.image(text, (x - text.get_width() // 2, cy - text.get_height() // 2), opacity, level)
         up, down = self._arrows
-        for image, y, more in ((up, _ARROW_UP_Y, first > 0), (down, _ARROW_DOWN_Y, last < len(self._texts) - 1)):
+        up_y, down_y = item_y - _ARROW_GAP, item_y + (self.visible - 1) * ITEM_SPACING + _ARROW_GAP
+        for image, y, more in ((up, up_y, first > 0), (down, down_y, last < len(self._texts) - 1)):
             if more and not shift:  # out of the way of the items that scroll by
                 display.image(image, self._xy(item_x - _ARROW[0] / 2, y - _ARROW[1] / 2))
         if cursor is not None:
             arrow_image, (dx, dy) = self._cursor
-            display.image(arrow_image, self._xy(cursor[0] - self.side + dx, cursor[1] + dy))
+            display.image(arrow_image, self._xy(cursor[0] + item_x - ITEM_X + dx, cursor[1] + item_y - ITEM_Y + dy))

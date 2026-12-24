@@ -56,8 +56,9 @@ def make_scene(size: tuple[int, int], apps: list[tuple[str, str]], seed: int | N
 class MenuState:
     """What the menu shows, advanced one field at a time."""
 
-    def __init__(self, count: int) -> None:
+    def __init__(self, count: int, visible: int = bios_shell.VISIBLE_ITEMS) -> None:
         self.count = count
+        self.visible = visible
         self.selected = 0
         self.first = 0
         self.grown: int | None = None
@@ -71,7 +72,7 @@ class MenuState:
             return
         self.selected = target
         self.grown = None
-        first = max(min(self.first, target), target - bios_shell.VISIBLE_ITEMS + 1)
+        first = max(min(self.first, target), target - self.visible + 1)
         if first != self.first:
             self._slide, self._slide_dir = SLIDE_FIELDS, 1 if first > self.first else -1
         self.first = first
@@ -131,7 +132,7 @@ def hold_background(display: Display, scene: bios_shell.Scene) -> None:
 
 def run(display: Display, apps: list[tuple[str, str]], scene: bios_shell.Scene | None = None) -> None:
     scene = scene or make_scene(display.size, apps)
-    state = MenuState(len(apps))
+    state = MenuState(len(apps), scene.visible)
     clock = pygame.time.Clock()
     shown = None
 
