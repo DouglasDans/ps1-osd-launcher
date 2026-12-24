@@ -107,8 +107,9 @@ steps:
    a process of its own (`src/psx/live_audio.py`).
 
 **Waiting for the disc.** A real drive takes a while to conclude that there is
-no disc, and the BIOS holds the Sony screen until then. Set it in `apps.ini`,
-from 0 to 12 (the BIOS itself gives up after 12s):
+no disc, and the BIOS holds the Sony screen until then. Here that wait is the
+Pi's own boot: the screen holds until systemd finishes starting up (60s at
+most). `apps.ini` sets the minimum, used when the system is already up:
 
 ```ini
 [bios]
@@ -124,7 +125,8 @@ colors and timing measured by running the BIOS in `psxtrace` (`PAD=...` presses
 buttons). It is computed at the screen resolution, not a screenshot. The
 splashes behind the items are random, new on every boot: `src/psx/banner.py`
 is a port of the generator in the BIOS, and gives the same shapes for the same
-seed. Like the original, the menu makes no sound.
+seed. Like the original, the menu makes no sound. The original has two items; a
+longer list shows two at a time, with arrows where there is more.
 
 ## Regenerating the Assets
 

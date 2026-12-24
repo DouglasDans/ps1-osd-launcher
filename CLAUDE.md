@@ -229,7 +229,8 @@ journalctl -p err -b --no-pager
 - **Menu recriado a partir da BIOS** (`src/bios_shell.py`): fundo, esferas, caixa do título, posições e tempos medidos rodando a `scph5501.bin` no `psxtrace` (`PAD=...` aperta botões). Tudo calculado na resolução da tela; só a fonte e o cursor são imagens. O menu da BIOS **não tem som**
 - **Banners gerados a cada boot** (`src/psx/banner.py`): porte do algoritmo da BIOS (`80048E20h`), bit a bit igual para a mesma semente
 - **Áudio da intro sintetizado em tempo real** (`src/psx/live_audio.py`): a SPU roda num processo à parte, adiantada, e o dispositivo lê da memória compartilhada; `assets/bios_intro.wav` removido
-- **Espera do disco configurável**: `[bios] disc_check_seconds` no `apps.ini` (padrão 4,8 s; a BIOS desiste em 12 s). A tela da Sony segura por isso + ~2,6 s de geração dos banners. Não depende mais de regravar com `CD_SPINUP`
+- **Espera do disco = boot do Pi**: a tela da Sony segura até o systemd sair de "starting" (`intro.system_ready`, no máximo 60 s) e nunca menos que `[bios] disc_check_seconds` do `apps.ini` (4,8 s); depois são ~2,6 s da geração dos banners. Medido no Pi em 2026-12-24: launcher aos 9 s, sistema pronto aos 57 s
+- **Dois itens por vez**, nos lugares da BIOS, com setas quando há mais acima/abaixo; o item que sai e o que entra esmaecem durante a rolagem
 - **Imagem em 4:3** (1440×1080 centrada), com a cor da borda estendida para os lados
 - **Navegação como na BIOS**: qualquer um dos quatro botões de ação confirma, sem dar a volta na lista; sair do launcher só pelo teclado (Esc)
 
