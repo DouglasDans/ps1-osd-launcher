@@ -131,7 +131,11 @@ buttons). It is computed at the screen resolution, not a screenshot. The
 splashes behind the items are random, new on every boot: `src/psx/banner.py`
 is a port of the generator in the BIOS, and gives the same shapes for the same
 seed. Like the original, the menu makes no sound. The original has two items; a
-longer list shows two at a time, with arrows where there is more.
+longer list scrolls, with arrows where there is more.
+
+`menu_uses_sides` in `apps.ini` picks the layout: `yes` moves the list and the
+title over the sides of a widescreen TV and shows three items at a time; `no`
+keeps the positions of the BIOS, with two. Sizes and background are the same.
 
 ## Regenerating the Assets
 

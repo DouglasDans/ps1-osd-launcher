@@ -232,7 +232,7 @@ journalctl -p err -b --no-pager
 - **Espera do disco = boot do Pi**: a tela da Sony segura até o systemd sair de "starting" (`intro.system_ready`, no máximo 60 s) e nunca menos que `[bios] disc_check_seconds` do `apps.ini` (0); depois são ~2,6 s da geração dos banners. Medido no Pi em 2026-12-24: launcher aos 9 s, sistema pronto aos 57 s
 - **Uma janela só** (`src/display.py`): intro e menu usam o mesmo renderer de GPU; a janela só fecha para abrir um app (libera o DRM)
 - **Logo em vetor** (`tools/vector_logo.py`): substitui o Real-ESRGAN, que entortava retas; o contorno é ajustado aos pixels da BIOS
-- **Dois itens por vez**, nos lugares da BIOS, com setas quando há mais acima/abaixo; o item que sai e o que entra esmaecem durante a rolagem
+- **Layout do menu**: `[bios] menu_uses_sides` do `apps.ini`; `yes` (em uso) põe a lista a 210 px e o título a 100 px das bordas em 1920×1080, posições do menu antigo, com três itens; `no` usa os lugares da BIOS, com dois. Setas quando há mais acima/abaixo; o item que sai e o que entra esmaecem durante a rolagem
 - **Proporção da imagem**: `[bios] stretch_intro` (yes) e `stretch_menu` (no) do `apps.ini`; `yes` estica o 4:3 na tela toda (já desenhado em 1920×1080), `no` usa 1440×1080 centrado, com a cor da borda estendida para os lados
 - **Navegação como na BIOS**: qualquer um dos quatro botões de ação confirma, sem dar a volta na lista; sair do launcher só pelo teclado (Esc)
 
