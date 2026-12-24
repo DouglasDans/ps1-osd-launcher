@@ -39,3 +39,11 @@ def test_hotplugged_controller_stays_open(fake_sdl2):
     event = pygame.event.Event(pygame.CONTROLLERDEVICEADDED, device_index=0)
     assert controller.get_action(event) is None
     assert _alive() == 1
+
+
+def test_reopen_picks_up_controller_swapped_while_app_was_running(fake_sdl2):
+    controller.init()
+    controller.reopen()
+    # O antigo é solto e o que está conectado agora fica aberto
+    assert len(FakeController.opened) == 2
+    assert _alive() == 1

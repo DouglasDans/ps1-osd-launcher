@@ -35,11 +35,25 @@ def init() -> None:
 
     sdl2_ctrl.init()
 
-    count = sdl2_ctrl.get_count()
-    for i in range(count):
+    _open_all()
+    log.info("Controles detectados na inicialização: %d", len(_controllers))
+
+
+def reopen() -> None:
+    """Reabre os controles conectados agora, na volta de um app.
+
+    O CONTROLLERDEVICEADDED de um controle trocado durante o app se perde
+    enquanto o display é fechado e reaberto; sem isso o menu fica surdo.
+    """
+    _controllers.clear()
+    _open_all()
+    log.info("Controles reabertos na volta do app: %d", len(_controllers))
+
+
+def _open_all() -> None:
+    for i in range(sdl2_ctrl.get_count()):
         if sdl2_ctrl.is_controller(i):
             _controllers.append(sdl2_ctrl.Controller(i))
-    log.info("Controles detectados na inicialização: %d", count)
 
 
 def get_action(event: pygame.event.Event) -> Action | None:

@@ -38,3 +38,22 @@ def test_journal_tag_is_lowercase_slug_of_app_name():
 def test_launch_argv_wraps_command_in_systemd_cat_with_app_tag():
     argv = menu._launch_argv("PPSSPP", "cage ~/emulators/ppsspp/PPSSPPSDL")
     assert argv == ["systemd-cat", "-t", "ppsspp", "--", "sh", "-c", "cage ~/emulators/ppsspp/PPSSPPSDL"]
+
+
+def test_launch_reopens_controllers_after_the_event_queue_is_cleared(monkeypatch):
+    # O aviso de um controle trocado durante o app se perde na volta: sem
+    # reabrir, o menu fica sem nenhum controle.
+    calls = []
+    monkeypatch.setattr(menu, "IS_PI", False)
+    monkeypatch.setattr(menu.subprocess, "run",
+                        lambda *a, **k: menu.subprocess.CompletedProcess(a, 0))
+    monkeypatch.setattr(menu.pygame.display, "quit", lambda: None)
+    monkeypatch.setattr(menu.pygame.display, "init", lambda: None)
+    monkeypatch.setattr(menu.pygame.display, "set_mode", lambda *a: None)
+    monkeypatch.setattr(menu.pygame.mouse, "set_visible", lambda v: None)
+    monkeypatch.setattr(menu.pygame.event, "clear", lambda: calls.append("clear"))
+    monkeypatch.setattr(menu.controller, "reopen", lambda: calls.append("reopen"), raising=False)
+
+    menu._launch("Stats", "true")
+
+    assert calls == ["clear", "reopen"]

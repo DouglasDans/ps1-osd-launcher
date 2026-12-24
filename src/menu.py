@@ -177,6 +177,7 @@ def _launch(name: str, cmd: str) -> pygame.Surface:
     screen = pygame.display.set_mode((WIDTH, HEIGHT), flags)
     pygame.mouse.set_visible(False)
     pygame.event.clear()
+    controller.reopen()
     return screen
 
 
