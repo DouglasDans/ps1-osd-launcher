@@ -39,7 +39,6 @@ FIELDS_PER_SECOND = 60
 CURSOR_Y_OVERLAP_RATIO = 0.47  # the BIOS cursor starts 15 lines above the text's bottom
 FADE_START, FADE_STEP = 0x74, 4  # text brightness (0x80 = normal)
 BACKGROUND_FIELDS = 32  # background alone before the items show up
-DISPLAY_TIMEOUT = 10  # seconds to get the screen back from an app
 SLIDE_FIELDS = 7  # list scroll; ours, the BIOS list never scrolls
 
 
@@ -209,20 +208,6 @@ def _launch_argv(name: str, cmd: str) -> list[str]:
     return ["systemd-cat", "-t", _journal_tag(name), "--", "sh", "-c", cmd]
 
 
-def _reopen_display() -> Display:
-    """An app that crashed may hold the screen for a moment after it is gone."""
-    give_up = time.monotonic() + DISPLAY_TIMEOUT
-    while True:
-        try:
-            return open_display((WIDTH, HEIGHT), pygame.FULLSCREEN if IS_PI else 0)
-        except pygame.error as error:
-            if time.monotonic() >= give_up:
-                raise
-            log.warning("Tela ainda ocupada: %s", error)
-            pygame.display.quit()
-            time.sleep(0.25)
-
-
 def _launch(name: str, cmd: str) -> Display:
     quit_after = cmd.startswith("!")
     if quit_after:
@@ -241,7 +226,7 @@ def _launch(name: str, cmd: str) -> Display:
     if quit_after:
         sys.exit(0)
 
-    display = _reopen_display()
+    display = open_display((WIDTH, HEIGHT), pygame.FULLSCREEN if IS_PI else 0)
     pygame.event.clear()
     controller.reopen()
     return display

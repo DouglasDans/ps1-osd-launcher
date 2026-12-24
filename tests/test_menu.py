@@ -1,5 +1,3 @@
-import pygame
-import pytest
 from src import menu
 from src.menu import _cursor_position
 
@@ -59,29 +57,3 @@ def test_launch_reopens_controllers_after_the_event_queue_is_cleared(monkeypatch
     menu._launch("Stats", "true")
 
     assert calls == ["clear", "reopen"]
-
-
-def test_waits_for_the_screen_an_app_still_holds(monkeypatch):
-    answers = [pygame.error("kmsdrm not available")] * 2 + ["display"]
-
-    def open_display(*args):
-        answer = answers.pop(0)
-        if isinstance(answer, Exception):
-            raise answer
-        return answer
-
-    monkeypatch.setattr(menu, "open_display", open_display)
-    monkeypatch.setattr(menu.time, "sleep", lambda s: None)
-
-    assert menu._reopen_display() == "display"
-
-
-def test_gives_up_on_a_screen_that_never_comes_back(monkeypatch):
-    def open_display(*args):
-        raise pygame.error("kmsdrm not available")
-
-    monkeypatch.setattr(menu, "open_display", open_display)
-    monkeypatch.setattr(menu, "DISPLAY_TIMEOUT", 0)
-
-    with pytest.raises(pygame.error):
-        menu._reopen_display()
