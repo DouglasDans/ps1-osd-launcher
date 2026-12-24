@@ -47,3 +47,17 @@ def test_a_stuck_systemctl_does_not_hold_the_menu(monkeypatch):
     monkeypatch.setattr(intro.subprocess, "run", stuck)
 
     assert intro.system_ready() is True
+
+
+def test_terminal_says_how_to_come_back_even_without_the_console_permission(tmp_path, monkeypatch):
+    """The service's user can write to tty1 but not change its mode."""
+    def denied(*args):
+        raise PermissionError
+
+    tty = tmp_path / "tty1"
+    monkeypatch.setattr(intro.fcntl, "ioctl", denied)
+    monkeypatch.setattr("builtins.open", lambda path, mode, _open=open: _open(tty, mode))
+    intro.restore_tty()
+    monkeypatch.undo()
+
+    assert b"systemctl start ps1-osd-laucher" in tty.read_bytes()

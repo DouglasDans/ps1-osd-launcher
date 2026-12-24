@@ -59,7 +59,10 @@ def restore_tty() -> None:
     try:
         with open("/dev/tty1", "wb") as tty:
             fcntl.ioctl(tty, _KDSETMODE, _KD_TEXT)
-            # hide_tty took the cursor and the prompt away
+    except OSError:  # the service's user may not be allowed to change it
+        pass
+    try:
+        with open("/dev/tty1", "wb") as tty:  # hide_tty took the cursor and the prompt away
             tty.write(b"\033[?25hLauncher fechado. Enter mostra o prompt; para abrir de novo:\r\n"
                       b"sudo systemctl start ps1-osd-laucher\r\n")
     except OSError:
