@@ -167,13 +167,17 @@ def arrow(scale: Scale, up: bool) -> pygame.Surface:
 
 class Scene:
     def __init__(self, size: tuple[int, int], names: list[str], font_sheet: str, font_json: str,
-                 cursor_path: str, seed: int, stretch: bool = False) -> None:
-        """stretch fills the screen, like a 4:3 console on a widescreen TV."""
+                 cursor_path: str, seed: int, stretch: bool = False,
+                 use_sides: bool = False) -> None:
+        """stretch fills the screen, like a 4:3 console on a widescreen TV.
+        use_sides moves the list and the title out to the edges of the screen, as
+        far from them as the BIOS puts them from the edges of its 4:3 picture."""
         self.size = size
         kx, ky = size[0] / NATIVE_W, size[1] / NATIVE_H
         self.k = (kx, ky) if stretch else (min(kx, ky),) * 2
         self.ox = (size[0] - NATIVE_W * self.k[0]) / 2
         self.oy = (size[1] - NATIVE_H * self.k[1]) / 2
+        self.side = self.ox / self.k[0] if use_sides else 0.0  # in BIOS pixels
         rand = BiosRand(seed)
         letters = Lettering(font_sheet, font_json)
 
@@ -214,7 +218,8 @@ class Scene:
         return pygame.image.frombuffer(rgb.tobytes(), (w, h), "RGB")
 
     def _title(self, letters: Lettering) -> None:
-        box = self._rect(*_TITLE_POS, *_TITLE_SIZE)
+        left, top = _TITLE_POS[0] + self.side, _TITLE_POS[1]
+        box = self._rect(left, top, *_TITLE_SIZE)
         x = (np.arange(box.w) + 0.5) / box.w * _TITLE_SIZE[0] - _TITLE_SIZE[0] / 2
         y = (np.arange(box.h) + 0.5) / box.h * _TITLE_SIZE[1] - _TITLE_SIZE[1] / 2
         t = np.hypot(x[None, :] / 88, y[:, None] / 138)
@@ -228,7 +233,7 @@ class Scene:
         fit = tw / letters.width("MAIN MENU")
         text = letters.white("MAIN MENU", (self.k[0] * fit, self.k[1] * fit))
         ink = text.get_bounding_rect(min_alpha=128)
-        area = self._rect(_TITLE_POS[0] + tx, _TITLE_POS[1] + ty, tw, th)
+        area = self._rect(left + tx, top + ty, tw, th)
         self._empty.blit(text, (area.x - ink.x, area.centery - ink.centery))
 
     def _make_cursor(self, path: str) -> tuple[pygame.Surface, tuple[float, float]]:
@@ -247,10 +252,11 @@ class Scene:
         """The menu with the items from `first` on.
 
         grown: the item in the selected size. cursor: the sprite's position in
-        BIOS pixels. shift: vertical offset of the list while it scrolls; the
+        BIOS pixels, on its 4:3 picture. shift: vertical offset of the list while it scrolls; the
         item that leaves and the one that comes in fade on the way.
         dim: (item, 0-128), brightness of a confirmed item's text."""
         display.image(self._empty, (0, 0))
+        item_x = ITEM_X - self.side
         last = first + VISIBLE_ITEMS - 1
         rows = []  # (item, y, opacity)
         for i in range(max(first - 1, 0), min(last + 2, len(self._texts))):
@@ -259,16 +265,16 @@ class Scene:
             if opacity > 0:
                 rows.append((i, ITEM_Y + row * ITEM_SPACING, round(opacity * 255)))
         for i, y, opacity in rows:
-            display.image(self._banners[i], self._xy(ITEM_X - _BANNER[0] / 2, y - _BANNER[1] / 2 - 1), opacity)
+            display.image(self._banners[i], self._xy(item_x - _BANNER[0] / 2, y - _BANNER[1] / 2 - 1), opacity)
         for i, y, opacity in rows:
             text = self._texts[i][i == grown]
             level = min(dim[1] * 2, 255) if dim is not None and dim[0] == i else 255
-            x, cy = self._xy(ITEM_X + 0.5, y)
+            x, cy = self._xy(item_x + 0.5, y)
             display.image(text, (x - text.get_width() // 2, cy - text.get_height() // 2), opacity, level)
         up, down = self._arrows
         for image, y, more in ((up, _ARROW_UP_Y, first > 0), (down, _ARROW_DOWN_Y, last < len(self._texts) - 1)):
             if more and not shift:  # out of the way of the items that scroll by
-                display.image(image, self._xy(ITEM_X - _ARROW[0] / 2, y - _ARROW[1] / 2))
+                display.image(image, self._xy(item_x - _ARROW[0] / 2, y - _ARROW[1] / 2))
         if cursor is not None:
             arrow_image, (dx, dy) = self._cursor
-            display.image(arrow_image, self._xy(cursor[0] + dx, cursor[1] + dy))
+            display.image(arrow_image, self._xy(cursor[0] - self.side + dx, cursor[1] + dy))

@@ -45,12 +45,12 @@ def _cursor_position(splash_x: int, splash_w: int, text_y: float, text_h: float,
 
 
 def make_scene(size: tuple[int, int], apps: list[tuple[str, str]], seed: int | None = None,
-               stretch: bool = False) -> bios_shell.Scene:
+               stretch: bool = False, use_sides: bool = False) -> bios_shell.Scene:
     """A new set of banners every time, like every boot of the console."""
     if seed is None:
         seed = int.from_bytes(os.urandom(4), "little")
     return bios_shell.Scene(size, [name for name, _ in apps], PS1_FONT_SHEET, PS1_FONT_JSON, CURSOR_PATH, seed,
-                            stretch)
+                            stretch, use_sides)
 
 
 class MenuState:
