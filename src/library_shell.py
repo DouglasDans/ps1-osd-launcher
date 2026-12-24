@@ -6,13 +6,14 @@ It is laid out in pixels of a 1920x1080 screen, over the shell's background.
 """
 
 import hashlib
+import io
 import logging
-import math
 import os
+from collections.abc import Callable
 
 import pygame
 
-from src import bios_shell
+from src import bios_shell, psp
 from src.bios_shell import CURSOR_SIZE, Lettering, Scene, _to_surface, sphere
 from src.display import Display
 from src.games import Game, System
@@ -97,7 +98,9 @@ class LibraryScene:
     def load(self, game: Game) -> None:
         """Reads a game's cover. The first time takes a while: they are large pictures."""
         side = self._size(_COVER_SELECTED, 1)[0]
-        image = self._read_cover(game.cover, side) if game.cover else None
+        image = self._read_cover(game.path, side, psp.icon) if game.has_icon else None
+        if image is None and game.cover:
+            image = self._read_cover(game.cover, side)
         self._covers[game.path] = self._pair(image or self._block(game.title, side), shadow=image is not None)
 
     def _pair(self, image: pygame.Surface, shadow: bool) -> tuple[pygame.Surface, pygame.Surface]:
@@ -115,13 +118,21 @@ class LibraryScene:
         out.blit(image, (off, off))
         return out
 
-    def _read_cover(self, path: str, side: int) -> pygame.Surface | None:
+    def _read_cover(self, path: str, side: int,
+                    extract: Callable[[str], bytes | None] | None = None) -> pygame.Surface | None:
+        """extract: gets the picture out of a file that isn't one."""
         try:
             stamp = f"{path}|{os.path.getmtime(path)}|{side}"
             cached = os.path.join(self._cache_dir, hashlib.sha1(stamp.encode()).hexdigest() + ".png")
             if os.path.exists(cached):
                 return pygame.image.load(cached)
-            image = pygame.image.load(path)
+            source: str | io.BytesIO = path
+            if extract:
+                data = extract(path)
+                if not data:
+                    return None
+                source = io.BytesIO(data)
+            image = pygame.image.load(source)
             # scaling would leave an opaque picture slightly transparent
             image = image.convert(32, pygame.SRCALPHA) if image.get_flags() & pygame.SRCALPHA else image.convert(24)
         except (pygame.error, OSError):
@@ -151,12 +162,12 @@ class LibraryScene:
 
     # ------------------------------------------------------------- drawing
 
-    def draw(self, display: Display, systems: list[System], *, system: int, selected: int, first_tab: int,
-             first_row: int, tab_shift: float = 0.0, row_shift: float = 0.0, level: int = 255) -> None:
+    def draw(self, display: Display, systems: list[System], *, system: int, selected: int, first_row: int,
+             tab_shift: float = 0.0, row_shift: float = 0.0, level: int = 255) -> None:
         """tab_shift and row_shift: how far the scroll still has to go, in tabs
         and rows. level: brightness of the game that is being opened."""
         display.image(self.background, (0, 0))
-        self._draw_tabs(display, systems, system, first_tab, tab_shift)
+        self._draw_tabs(display, systems, system, tab_shift)
 
         games = systems[system].games
         for row in range(ROWS + 1):
@@ -189,7 +200,9 @@ class LibraryScene:
             cx, cy = self._xy(_LEFT + (column + 0.5) * CELL, _TOP + (row + 0.5) * CELL + 40)
             display.image(image, (cx + round(dx * self._k[0]), cy + round(dy * self._k[1])))
 
-    def _draw_tabs(self, display: Display, systems: list[System], system: int, first: int, shift: float) -> None:
+    def _draw_tabs(self, display: Display, systems: list[System], system: int, shift: float) -> None:
+        """The selected system is always in the middle; the others slide past it."""
+        first = system - TABS // 2
         for i in range(max(first - 1, 0), min(first + TABS + 1, len(systems))):
             place = i - first + shift
             opacity = round(255 * (1 - max(-place, place - (TABS - 1), 0)))

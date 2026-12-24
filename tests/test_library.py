@@ -1,7 +1,7 @@
 import pygame
 import pytest
 
-from src import controller, library, menu
+from src import controller, library, library_shell, menu
 from src.controller import Action
 from src.display import Display
 from src.games import Game, System
@@ -51,12 +51,14 @@ def test_rows_scroll_to_keep_the_game_on_screen(state):
     assert state.view()["row_shift"] == 0
 
 
-def test_tabs_scroll_and_do_not_wrap(state):
+def test_tabs_slide_and_do_not_wrap(state):
     state.change_system(-1)
-    assert state.system == 0
+    assert (state.system, state.view()["tab_shift"]) == (0, 0)
+    state.change_system(1)
+    assert state.view()["tab_shift"] == 1  # it was one place to the right of the middle
     for _ in range(5):
         state.change_system(1)
-    assert (state.system, state.first_tab) == (3, 1)
+    assert state.system == 3
 
 
 def test_each_system_remembers_its_game(state):
@@ -136,7 +138,7 @@ def test_cover_fills_its_block_and_is_cached(display, scene, tmp_path):
     system = System("S", [Game("No cover", "/none", "x"), _cover_game(tmp_path, (200, 30, 30))], "S")
     for game in system.games:
         scene.load(game)
-    scene.draw(display, [system], system=0, selected=0, first_tab=0, first_row=0)
+    scene.draw(display, [system], system=0, selected=0, first_row=0)
 
     color = display.surface.get_at(scene._xy(211 + 214 * 1.5, 222 + 107))[:3]
     assert color == pytest.approx((200, 30, 30), abs=6)  # each scaling rounds down a little
@@ -182,3 +184,36 @@ def test_circle_leaves_the_library(display, scene, state, monkeypatch):
     pygame.event.post(pygame.event.Event(pygame.CONTROLLERBUTTONDOWN, button=1))
 
     assert library.choose(display, scene, state) is None
+
+
+def test_selected_system_is_always_in_the_middle(display, scene, monkeypatch):
+    names = []
+    monkeypatch.setattr(scene, "_banner", lambda name: name)
+    monkeypatch.setattr(scene, "_text", lambda *a: "text")
+    monkeypatch.setattr(scene, "_center", lambda d, image, x, y, *a: names.append((image, x)))
+    systems = [_system(name, 1) for name in "ABCDE"]
+    for selected in range(5):
+        names.clear()
+        scene._draw_tabs(display, systems, selected, 0)
+        assert dict(names)["ABCDE"[selected]] == 960
+
+
+def test_psp_game_shows_its_icon_or_else_the_cover(scene, tmp_path, monkeypatch):
+    (tmp_path / "game.iso").write_bytes(b"disc")
+    with_cover = _cover_game(tmp_path, (200, 30, 30))
+    game = Game("P", str(tmp_path / "game.iso"), "x", with_cover.cover, has_icon=True)
+    icon = pygame.Surface((144, 80))
+    icon.fill((20, 200, 20))
+    pygame.image.save(icon, str(tmp_path / "icon.png"))
+
+    monkeypatch.setattr(library_shell.psp, "icon", lambda path: (tmp_path / "icon.png").read_bytes())
+    scene.load(game)
+    big = scene._covers[game.path][1]
+    assert big.get_at(big.get_rect().center)[1] > 150
+    assert big.get_width() > big.get_height()
+
+    monkeypatch.setattr(library_shell.psp, "icon", lambda path: None)
+    other = Game("Q", str(tmp_path / "icon.png"), "x", with_cover.cover, has_icon=True)
+    scene.load(other)
+    big = scene._covers[other.path][1]
+    assert big.get_at(big.get_rect().center)[0] > 150

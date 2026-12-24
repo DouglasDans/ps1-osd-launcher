@@ -28,6 +28,7 @@ class Game:
     path: str
     command: str
     cover: str | None = None
+    has_icon: bool = False  # a PSP game, with the XMB's icon inside its file
 
 
 @dataclass(frozen=True)
@@ -105,6 +106,7 @@ def _games(section, retroarch) -> list[Game]:
             entries.append((os.path.splitext(os.path.basename(path))[0], path, ""))
 
     covers = _Covers(section, retroarch)
+    has_icon = section.get("icons") == "psp"
     games = []
     for name, path, core in entries:
         core = os.path.join(_path(retroarch, "cores"), os.path.expanduser(core or default_core))
@@ -112,7 +114,7 @@ def _games(section, retroarch) -> list[Game]:
             log.warning("Jogo sem core, ignorado: %s", path)
             continue
         opened = command.replace("{core}", shlex.quote(core)).replace("{rom}", shlex.quote(path))
-        games.append((name, Game(clean_title(name), path, opened, covers.find(name, path))))
+        games.append((name, Game(clean_title(name), path, opened, covers.find(name, path), has_icon)))
     return sorted(_tell_apart(games), key=lambda game: game.title.casefold())
 
 

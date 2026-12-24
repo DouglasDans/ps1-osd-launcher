@@ -148,3 +148,11 @@ def test_systems_are_in_alphabetical_order(library):
     systems = library.load(f"[PSP]\n{entry}[Arcade]\n{entry}[game Boy]\n{entry}")
 
     assert [s.name for s in systems] == ["Arcade", "game Boy", "PSP"]
+
+
+def test_only_systems_that_ask_have_icons_in_their_games(library):
+    library.rom("Game.iso")
+    entry = f"folder = {library.root}/roms\nextensions = iso\ncommand = open {{rom}}\n"
+    disc, psp = library.load(f"[Disc]\n{entry}[PSP]\n{entry}icons = psp\n")
+
+    assert (disc.games[0].has_icon, psp.games[0].has_icon) == (False, True)

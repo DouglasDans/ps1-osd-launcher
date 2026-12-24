@@ -14,7 +14,7 @@ from src import controller
 from src.controller import Action
 from src.display import Display
 from src.games import Game, System
-from src.library_shell import COLUMNS, ROWS, TABS, LibraryScene
+from src.library_shell import COLUMNS, ROWS, LibraryScene
 
 log = logging.getLogger("ps1.library")
 
@@ -29,7 +29,6 @@ class LibraryState:
     def __init__(self) -> None:
         self.systems: list[System] = []
         self.system = 0
-        self.first_tab = 0
         self.fade: int | None = None  # fields left for the chosen game to go dark
         self._places: dict[str, int] = {}  # game selected in each system
         self._first_rows: dict[str, int] = {}
@@ -47,9 +46,8 @@ class LibraryState:
                 self._places[self.current.name] = i
         self.fade, self._tab_slide, self._row_slide = None, 0, 0
         if systems:
-            self._scroll_tabs()
             self._scroll_rows()
-            self._tab_slide = self._row_slide = 0
+            self._row_slide = 0
 
     @property
     def current(self) -> System:
@@ -83,13 +81,7 @@ class LibraryState:
         if self.fade is None and 0 <= self.system + step < len(self.systems):
             self.system += step
             self._row_slide = 0
-            self._scroll_tabs()
-
-    def _scroll_tabs(self) -> None:
-        first = max(min(self.first_tab, self.system), self.system - TABS + 1)
-        if first != self.first_tab:
-            self._tab_slide = SLIDE_FIELDS if first > self.first_tab else -SLIDE_FIELDS
-        self.first_tab = first
+            self._tab_slide = step * SLIDE_FIELDS
 
     def _scroll_rows(self) -> None:
         row, before = self.selected // COLUMNS, self.first_row
@@ -114,7 +106,7 @@ class LibraryState:
 
     def view(self) -> dict:
         """Arguments for LibraryScene.draw."""
-        return dict(system=self.system, selected=self.selected, first_tab=self.first_tab, first_row=self.first_row,
+        return dict(system=self.system, selected=self.selected, first_row=self.first_row,
                     tab_shift=self._tab_slide / SLIDE_FIELDS, row_shift=self._row_slide / SLIDE_FIELDS,
                     level=255 if self.fade is None else 255 * self.fade // FADE_FIELDS)
 

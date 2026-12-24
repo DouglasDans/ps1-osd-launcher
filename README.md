@@ -160,7 +160,8 @@ options. The library is read again every time it opens:
   `command`.
 
 Covers come from DuckStation and from RetroArch's thumbnails, reduced once and
-kept in `~/.cache/ps1-osd-laucher/covers`. A game without one shows its name.
+kept in `~/.cache/ps1-osd-laucher/covers`. PSP games show the icon they have on the
+XMB, read from the game itself (`src/psp.py`: .iso, .cso, .pbp and .chd). A game without one shows its name.
 
 `src/games.py` reads the games, `src/library.py` has the behavior and
 `src/library_shell.py` the picture.
