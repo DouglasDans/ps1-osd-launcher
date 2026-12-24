@@ -19,3 +19,19 @@ def load_apps(ini_path: str) -> list[tuple[str, str]]:
     apps = [(name, command) for name, command in parser["apps"].items()]
     log.info("apps.ini carregado: %d entradas", len(apps))
     return apps
+
+
+# How long the empty drive takes to answer the BIOS. The Sony screen holds for
+# that long, plus the ~2.6s the BIOS spends generating its menu banners.
+DEFAULT_DISC_CHECK = 4.8
+
+
+def load_disc_check(ini_path: str) -> float:
+    """[bios] disc_check_seconds; the BIOS itself gives up after 12s."""
+    parser = configparser.ConfigParser()
+    parser.read(ini_path)
+    try:
+        return parser.getfloat("bios", "disc_check_seconds", fallback=DEFAULT_DISC_CHECK)
+    except ValueError:
+        log.warning("disc_check_seconds inválido — usando %.1fs", DEFAULT_DISC_CHECK)
+        return DEFAULT_DISC_CHECK

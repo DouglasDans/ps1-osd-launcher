@@ -1,17 +1,20 @@
 """Replays a psxtrace recording through the GPU and SPU models.
 
-    python -m src.psx.replay <in.trace> <out.wav>   pre-renders the jingle
+    python -m src.psx.replay <in.trace> <out.wav>   renders the jingle to a file
+
+The intro itself doesn't use a file: src.psx.live_audio synthesizes while playing.
 """
 
 import sys
 import wave
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 
 import numpy as np
 
 from src.psx.gpu import GPU
 from src.psx.spu import CYCLES_PER_SAMPLE, SAMPLE_RATE, SPU
-from src.psx.trace import CPU_HZ, RegWrite, Trace
+from src.psx.trace import CPU_HZ, Field, RegWrite, Trace
 
 
 def field_rate(trace: Trace) -> float:
@@ -20,6 +23,31 @@ def field_rate(trace: Trace) -> float:
         return 59.94
     span = trace.fields[-1].end_cycle - trace.fields[0].end_cycle
     return (len(trace.fields) - 1) * CPU_HZ / span
+
+
+# the shell gives up on a drive that doesn't answer (measured with psxtrace)
+DISC_CHECK_TIMEOUT = 12.0
+
+
+def with_disc_check(trace: Trace, seconds: float) -> Trace:
+    """The same boot with a drive that takes `seconds` to report that there is
+    no disc: nothing is drawn or keyed meanwhile (the Sony screen stays up and
+    the jingle keeps ringing), and all that follows happens later."""
+    seconds = min(max(seconds, 0.0), DISC_CHECK_TIMEOUT)
+    ends = [f.end_cycle for f in trace.fields]
+    if trace.disc_check is None or len(ends) < 2:
+        return trace
+    period = (ends[-1] - ends[0]) / (len(ends) - 1)
+    extra = round(seconds * CPU_HZ / period)
+    at = next((i + 1 for i, end in enumerate(ends) if end >= trace.disc_check), len(ends))
+    held_from, delay = ends[at - 1], round(extra * period)
+    return Trace(
+        fields=trace.fields[:at]
+        + [Field(held_from + round((k + 1) * period)) for k in range(extra)]
+        + [Field(f.end_cycle + delay, f.gpu) for f in trace.fields[at:]],
+        spu=[replace(e, cycle=e.cycle + delay) if e.cycle > held_from else e for e in trace.spu],
+        disc_check=trace.disc_check,
+    )
 
 
 def video(trace: Trace, gpu: GPU | None = None,

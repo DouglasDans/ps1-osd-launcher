@@ -12,14 +12,17 @@
  *   'g' u32 word                       GP1 write
  *   'S' u64 cycle u16 reg u16 value    SPU register write (reg = offset from 1F801C00)
  *   'R' u64 cycle u32 addr u32 len ... SPU RAM upload (len bytes)
+ *   'D' u64 cycle                      the shell asks the drive for a disc (first GetID)
  *
- * The drive has its lid closed and no disc: GetID answers "no disc" only
- * after CD_SPINUP seconds, the time a real drive spends trying to read. The
- * BIOS holds the Sony screen meanwhile, then clears the screen to enter the
- * memory card/CD player menu. GPU recording stops at that clear (the last
- * field of the trace is the last field of the Sony screen); the SPU is
- * recorded for 2 more seconds, since the shell keys the jingle off and
- * only its reverb tail keeps sounding over the menu.
+ * The drive has its lid closed and no disc. GetID answers "no disc" after
+ * CD_SPINUP seconds, the time a real drive spends trying to read (the BIOS
+ * gives up by itself after 12s). By default it answers at once: the player
+ * (src/psx/replay.py) stretches the wait at the 'D' record. The shell then
+ * takes ~2.6s to generate its six random banners, still behind the Sony
+ * screen, and clears the screen to enter the memory card/CD player menu. GPU
+ * recording stops at that clear (the last field of the trace is the last
+ * field of the Sony screen); the SPU is recorded for 2 more seconds, since
+ * the shell keys the jingle off and only its reverb tail keeps sounding.
  *
  * usage: psxtrace <bios.bin> <out.trace> [max_fields]
  *
@@ -27,7 +30,8 @@
  *   CD_SPINUP=<secs>    drive spin-up time before "no disc" (default: almost none)
  *
  * Debug environment variables (BIOS analysis):
- *   NOSTOP=1            keep recording after the cut (the shell is not supported by the replay)
+ *   NOSTOP=1            keep recording after the cut, into the shell's menu
+ *   PAD=<field>:<mask>,...  same, pressing buttons on a pad in port 1 (see pad_script)
  *   CDLOG=1             log CD-ROM commands
  *   BRK=<addr>          log registers when the CPU reaches addr (BRKMEM=<addr> also dumps a RAM word)
  *   WATCH=<addr>        log writes to a RAM word
@@ -96,6 +100,85 @@ static int cd_used; /* the shell talks to the drive only after the Sony screen *
 static int shell_started; /* first screen clear after that: the cut to the BIOS menu */
 static int video_off; /* after the cut only the SPU is recorded (the shell silences the jingle) */
 
+/* The menu builds its spheres and banners by drawing gouraud fans off screen
+ * and reading them back, so flat/gouraud polygons and fills are rasterized
+ * (same rules as src/psx/gpu.py). Textured primitives only reach the display,
+ * which nobody reads back: they are skipped. */
+static uint32_t pkt[16];
+static int pkt_n;
+static int area_x1, area_y1, area_x2, area_y2, ofs_x, ofs_y, dither;
+
+static int sign11(uint32_t v) { v &= 0x7FF; return v & 0x400 ? (int)v - 0x800 : (int)v; }
+
+static int64_t floordiv(int64_t a, int64_t b) { int64_t q = a / b; return (a % b != 0 && (a < 0) != (b < 0)) ? q - 1 : q; }
+
+static void raster_tri(const int *vx, const int *vy, const uint32_t *col, int gouraud) {
+    static const int DITHER[4][4] = {{-4, 0, -3, 1}, {2, -2, 3, -1}, {-3, 1, -4, 0}, {3, -1, 2, -2}};
+    int o[3] = {0, 1, 2};
+    int64_t area = (int64_t)(vx[1] - vx[0]) * (vy[2] - vy[0]) - (int64_t)(vx[2] - vx[0]) * (vy[1] - vy[0]);
+    if (!area) return;
+    if (area < 0) { o[1] = 2; o[2] = 1; area = -area; }
+    int64_t x[3], y[3], c[3][3];
+    int minx = 1 << 20, maxx = -(1 << 20), miny = minx, maxy = maxx;
+    for (int i = 0; i < 3; i++) {
+        x[i] = vx[o[i]]; y[i] = vy[o[i]];
+        for (int k = 0; k < 3; k++) c[i][k] = col[gouraud ? o[i] : 0] >> (8 * k) & 0xFF;
+        if (x[i] < minx) minx = x[i];
+        if (x[i] > maxx) maxx = x[i];
+        if (y[i] < miny) miny = y[i];
+        if (y[i] > maxy) maxy = y[i];
+    }
+    if (maxx - minx >= 1024 || maxy - miny >= 512) return;
+    if (minx < area_x1) minx = area_x1;
+    if (miny < area_y1) miny = area_y1;
+    if (maxx > area_x2 + 1) maxx = area_x2 + 1;
+    if (maxy > area_y2 + 1) maxy = area_y2 + 1;
+    int64_t nx[3], ny[3];
+    for (int k = 0; k < 3; k++) {
+        nx[k] = (c[1][k] - c[0][k]) * (y[2] - y[0]) - (c[2][k] - c[0][k]) * (y[1] - y[0]);
+        ny[k] = (c[2][k] - c[0][k]) * (x[1] - x[0]) - (c[1][k] - c[0][k]) * (x[2] - x[0]);
+    }
+    for (int py = miny; py < maxy; py++) for (int px = minx; px < maxx; px++) {
+        int in = 1;
+        for (int e = 0; e < 3 && in; e++) {
+            int f = (e + 1) % 3;
+            int64_t w = (x[f] - x[e]) * (py - y[e]) - (y[f] - y[e]) * (px - x[e]);
+            int top_left = y[f] < y[e] || (y[f] == y[e] && x[f] > x[e]);
+            in = w > 0 || (w == 0 && top_left);
+        }
+        if (!in) continue;
+        uint16_t pix = 0;
+        for (int k = 0; k < 3; k++) {
+            int64_t v = c[0][k] + floordiv(2 * (nx[k] * (px - x[0]) + ny[k] * (py - y[0])) + area, 2 * area);
+            if (dither && gouraud) v += DITHER[py & 3][px & 3];
+            v = v < 0 ? 0 : v > 255 ? 255 : v;
+            pix |= (uint16_t)(v >> 3) << (5 * k);
+        }
+        vram[py & 0x1FF][px & 0x3FF] = pix;
+    }
+}
+
+static void raster(void) {
+    uint32_t op = pkt[0] >> 24;
+    if (op == 0x02) {
+        uint16_t c = (pkt[0] >> 3 & 0x1F) | (pkt[0] >> 11 & 0x1F) << 5 | (pkt[0] >> 19 & 0x1F) << 10;
+        int x = pkt[1] & 0x3F0, y = pkt[1] >> 16 & 0x1FF, w = ((pkt[2] & 0x3FF) + 15) & ~15, h = pkt[2] >> 16 & 0x1FF;
+        for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) vram[(y + j) & 0x1FF][(x + i) & 0x3FF] = c;
+    } else if (op >= 0x20 && op < 0x40 && !(op & 4)) {
+        int g = op >> 4 & 1, nv = op & 8 ? 4 : 3, k = 0, vx[4], vy[4];
+        uint32_t col[4];
+        for (int i = 0; i < nv; i++) {
+            col[i] = (g || i == 0) ? pkt[k++] : col[0];
+            vx[i] = sign11(pkt[k]) + ofs_x; vy[i] = sign11(pkt[k] >> 16) + ofs_y; k++;
+        }
+        raster_tri(vx, vy, col, g);
+        if (nv == 4) raster_tri(vx + 1, vy + 1, col + 1, g);
+    } else if (op == 0xE1) dither = pkt[0] >> 9 & 1;
+    else if (op == 0xE3) { area_x1 = pkt[0] & 0x3FF; area_y1 = pkt[0] >> 10 & 0x1FF; }
+    else if (op == 0xE4) { area_x2 = pkt[0] & 0x3FF; area_y2 = pkt[0] >> 10 & 0x1FF; }
+    else if (op == 0xE5) { ofs_x = sign11(pkt[0]); ofs_y = sign11(pkt[0] >> 11); }
+}
+
 static void gp0(uint32_t v) {
     if (!video_off) { w8('G'); w32(v); }
     gp0_count++;
@@ -118,7 +201,11 @@ static void gp0(uint32_t v) {
         }
         return;
     }
-    if (gp0_words_left > 0) { gp0_words_left--; return; }
+    if (gp0_words_left > 0) {
+        if (pkt_n < 16) pkt[pkt_n++] = v;
+        if (--gp0_words_left == 0) raster();
+        return;
+    }
     uint32_t op = v >> 24;
     if (op >= 0xA0 && op < 0xC0) { gp0_mode = 1; gp0_hdr[0] = v; gp0_hdr_n = 1; return; }
     if (op >= 0xC0 && op < 0xE0) { gp0_mode = 3; gp0_hdr[0] = v; gp0_hdr_n = 1; return; }
@@ -134,6 +221,8 @@ static void gp0(uint32_t v) {
         int sz = op >> 3 & 3, t = op >> 2 & 1; n = 1 + t + (sz == 0);
     } else if (op >= 0x80 && op < 0xA0) n = 3;
     gp0_words_left = n;
+    pkt[0] = v; pkt_n = 1;
+    if (n == 0) raster();
 }
 
 static uint32_t gpuread(void) {
@@ -374,9 +463,13 @@ static void cd_command(uint8_t c) {
         break;
     }
     case 0x1A: { /* GetID: no disc */
+        static int asked;
+        if (!asked++) { w8('D'); w64(cycles); }
         cd_queue_first(3, st, 1);
         uint8_t r[8] = {0x08, 0x40, 0, 0, 0, 0, 0, 0};
+        /* the drive already knows there is no disc on later checks */
         cd_queue_second_after(cd_nodisc_delay, 5, r, 8);
+        cd_nodisc_delay = 50000;
         break;
     }
     case 0x0A: /* Init */
@@ -433,6 +526,74 @@ static void cd_write(uint32_t a, uint8_t v) {
     case 6: cd_ie = v & 0x1F; break;
     case 7: cd_if &= ~(v & 0x1F); if (v & 0x40) cd_nparams = 0; break;
     default: break;
+    }
+}
+
+/* -------------------------------------------------------- controller port */
+
+/* A digital pad on port 1, driven by the PAD script; nothing on port 2 and no
+ * memory cards. PAD="field:hexmask,..." holds a button mask from that field on
+ * (bits as in psx-spx: 0010 up, 0040 down, 4000 cross, 2000 circle...). */
+static struct { long field; uint16_t mask; } pad_script[256];
+static int pad_script_n;
+static long cur_field;
+static uint16_t joy_ctrl, joy_mode, joy_baud;
+static uint8_t joy_rx;
+static int joy_rx_full, joy_irq, joy_step;
+static uint64_t joy_ack_at;
+
+static uint16_t pad_buttons(void) {
+    uint16_t m = 0;
+    for (int i = 0; i < pad_script_n && pad_script[i].field <= cur_field; i++) m = pad_script[i].mask;
+    return (uint16_t)~m;
+}
+
+static void joy_send(uint8_t v) {
+    static const uint8_t none = 0xFF;
+    int selected = (joy_ctrl & 2) && !(joy_ctrl & 0x2000);
+    uint16_t b = pad_buttons();
+    uint8_t r = none;
+    int ack = 0;
+    if (selected) switch (joy_step) {
+        case 0: ack = v == 0x01; break;
+        case 1: r = 0x41; ack = v == 0x42; break;
+        case 2: r = 0x5A; ack = 1; break;
+        case 3: r = b & 0xFF; ack = 1; break;
+        case 4: r = b >> 8; break;
+    }
+    joy_step = ack ? joy_step + 1 : -1;
+    joy_rx = r; joy_rx_full = 1;
+    if (ack) joy_ack_at = cycles + 1500;
+}
+
+static void joy_tick(void) {
+    if (joy_ack_at && cycles >= joy_ack_at) {
+        joy_ack_at = 0; joy_irq = 1;
+        if (joy_ctrl & 0x1000) irq(7);
+    }
+}
+
+static uint32_t joy_read(uint32_t a) {
+    switch (a & 0xE) {
+    case 0x0: { uint8_t v = joy_rx_full ? joy_rx : 0xFF; joy_rx_full = 0; return v; }
+    case 0x4: return 5 | joy_rx_full << 1 | joy_irq << 9;
+    case 0x8: return joy_mode | (uint32_t)joy_ctrl << 16;
+    case 0xC: return (uint32_t)joy_baud << 16;
+    }
+    return 0;
+}
+
+static void joy_write(uint32_t a, uint32_t v) {
+    switch (a & 0xE) {
+    case 0x0: joy_send(v & 0xFF); break;
+    case 0x8: joy_mode = v; break;
+    case 0xA:
+        joy_ctrl = v & ~0x50;
+        if (v & 0x10) joy_irq = 0;
+        if (v & 0x40) { joy_ctrl = joy_mode = 0; joy_irq = 0; joy_rx_full = 0; }
+        if (!(joy_ctrl & 2)) { joy_step = 0; joy_ack_at = 0; }
+        break;
+    case 0xE: joy_baud = v; break;
     }
 }
 
@@ -508,7 +669,7 @@ static void dma_run(int ch) {
             }
         } else if (ch == 2) {
             for (uint32_t i = 0; i < words; i++) {
-                if (to_dev) gp0(ram32(addr)); else ram32w(addr, 0);
+                if (to_dev) gp0(ram32(addr)); else ram32w(addr, gpuread());
                 addr += step;
             }
             if (sync == 1) dma_madr[ch] = addr;
@@ -560,6 +721,7 @@ static uint32_t io_read_inner(uint32_t a, int size) {
         return spu_read(a - 0x1F801C00);
     }
     if (a >= 0x1F801800 && a < 0x1F801804) return cd_read(a);
+    if (a >= 0x1F801040 && a < 0x1F801050) return joy_read(a);
     if (a >= 0x1F801080 && a < 0x1F801100) {
         int ch = (a >> 4) & 7;
         if (ch == 7) return (a & 0xF) == 0 ? dpcr : (a & 0xF) == 4 ? dicr : 0;
@@ -580,8 +742,6 @@ static uint32_t io_read_inner(uint32_t a, int size) {
     case 0x1F801074: return i_mask;
     case 0x1F801810: return gpuread();
     case 0x1F801814: return gpustat();
-    case 0x1F801044: return 0x7; /* JOY_STAT: TX ready, RX fifo "not empty" */
-    case 0x1F801040: return 0xFF;
     }
     return 0;
 }
@@ -593,6 +753,7 @@ static void io_write(uint32_t a, uint32_t v, int size) {
         return;
     }
     if (a >= 0x1F801800 && a < 0x1F801804) { cd_write(a, v & 0xFF); return; }
+    if (a >= 0x1F801040 && a < 0x1F801050) { joy_write(a, v); return; }
     if (a >= 0x1F801080 && a < 0x1F801100) {
         int ch = (a >> 4) & 7;
         if (ch == 7) {
@@ -912,13 +1073,18 @@ int main(int argc, char **argv) {
     if (getenv("PROF")) { prof_on = 1; sscanf(getenv("PROF"), "%ld,%ld", &prof_from, &prof_to); }
     if (getenv("BRK")) brk_addr = strtoul(getenv("BRK"), 0, 16);
     if (getenv("WATCH")) watch_addr = strtoul(getenv("WATCH"), 0, 16);
+    for (char *p = getenv("PAD"); p && *p && pad_script_n < 256; p = strchr(p, ',') ? strchr(p, ',') + 1 : NULL) {
+        unsigned m;
+        if (sscanf(p, "%ld:%x", &pad_script[pad_script_n].field, &m) != 2) { fprintf(stderr, "bad PAD\n"); return 1; }
+        pad_script[pad_script_n++].mask = m;
+    }
     pc = 0xBFC00000; next_pc = pc + 4;
     SR = 1u << 22;
 
     uint64_t next_line = CYCLES_PER_LINE;
     int line = 0;
     long frame = 0;
-    int nostop = getenv("NOSTOP") != 0;
+    int nostop = getenv("NOSTOP") != 0 || getenv("PAD") != 0;
     uint64_t stop_at = 0;
     while (frame < frames && (nostop || !stop_at || cycles < stop_at)) {
         if (shell_started && !stop_at && !nostop) {
@@ -938,6 +1104,7 @@ int main(int argc, char **argv) {
         else timer_step(2, cost);
         if (!(timers[1].mode & 0x100)) timer_step(1, cost);
         cd_tick();
+        joy_tick();
         if (cycles >= spu_next_tick) spu_run();
 
         if (cycles >= next_line) {
@@ -949,7 +1116,7 @@ int main(int argc, char **argv) {
             if (line == 240) {
                 irq(0);
                 if (!video_off) { w8('V'); w64(cycles); }
-                frame++;
+                cur_field = ++frame;
             }
             if (line >= lines) { line = 0; cur_line = 0; gpu_field ^= 1; }
         }

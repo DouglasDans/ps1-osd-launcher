@@ -31,6 +31,7 @@ class RamWrite:
 class Trace:
     fields: list[Field]
     spu: list[RegWrite | RamWrite]
+    disc_check: int | None = None  # cycle when the BIOS asks the drive for a disc
 
 
 def parse(data: bytes) -> Trace:
@@ -40,6 +41,7 @@ def parse(data: bytes) -> Trace:
     fields: list[Field] = []
     spu: list[RegWrite | RamWrite] = []
     pending: list[tuple[int, int]] = []
+    disc_check = None
     unpack = struct.unpack_from
     i, n = len(MAGIC), len(data)
     while i < n:
@@ -63,9 +65,12 @@ def parse(data: bytes) -> Trace:
             i += 16
             spu.append(RamWrite(cycle, addr, data[i:i + size]))
             i += size
+        elif tag == 0x44:  # 'D'
+            disc_check = unpack("<Q", data, i)[0]
+            i += 8
         else:
             raise ValueError(f"unknown record {tag:#x} at offset {i - 1}")
-    return Trace(fields, spu)
+    return Trace(fields, spu, disc_check)
 
 
 def load(path: str) -> Trace:
