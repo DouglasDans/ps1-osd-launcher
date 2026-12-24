@@ -6,7 +6,7 @@ import pygame
 
 from src import bios_intro, controller, logger
 from src import menu
-from src.config import load_apps, load_disc_check
+from src.config import load_apps, load_disc_check, load_stretch
 from src.display import open_display
 from src.intro import BOOT_TIMEOUT, hide_tty, restore_tty, system_ready, wait_system_ready
 
@@ -59,11 +59,13 @@ def main() -> None:
     pygame.font.init()
     display = open_display((WIDTH, HEIGHT), pygame.FULLSCREEN if IS_PI else 0)
 
-    scene = menu.make_scene(display.size, apps)
+    stretch = load_stretch(APPS_INI)
+    scene = menu.make_scene(display.size, apps, stretch=stretch)
     # a "leitura do disco" dura até o sistema terminar de subir
     if not bios_intro.play(pygame.display.get_surface(), BIOS_TRACE, resolution=BIOS_INTRO_RESOLUTION,
                            textures_dir=BIOS_TEXTURES, renderer=display.renderer, use_gpu=False,
-                           disc_check=load_disc_check(APPS_INI), ready=system_ready, max_wait=BOOT_TIMEOUT):
+                           disc_check=load_disc_check(APPS_INI), ready=system_ready, max_wait=BOOT_TIMEOUT,
+                           stretch=stretch):
         wait_system_ready()
     menu.hold_background(display, scene)
     bios_intro.stop_audio()  # a BIOS também corta o fim do jingle quando o menu aparece

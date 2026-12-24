@@ -86,6 +86,9 @@ def sphere(width: int, height: int) -> np.ndarray:
     return np.clip(np.rint(np.dstack([rgb, alpha])), 0, 255).astype(np.uint8)
 
 
+Scale = tuple[float, float]  # output pixels per BIOS pixel, across and down
+
+
 class Lettering:
     """Texts in the BIOS font, laid out like the shell's own textures."""
 
@@ -119,15 +122,15 @@ class Lettering:
     def width(self, text: str) -> float:
         return self._layout(text)[1]
 
-    def white(self, text: str, scale: float) -> pygame.Surface:
-        """Plain white lettering; scale is output pixels per BIOS pixel."""
+    def white(self, text: str, scale: Scale) -> pygame.Surface:
+        """Plain white lettering."""
         placed, width = self._layout(text)
         sheet_h = max((self._glyph(ch).get_height() for ch, _ in placed), default=1)
         big = pygame.Surface((max(math.ceil(width / _FONT_SCALE), 1), sheet_h), pygame.SRCALPHA)
         big.fill((255, 255, 255, 0))
         for ch, x in placed:
             big.blit(self._glyph(ch), (round(x / _FONT_SCALE), 0), special_flags=pygame.BLEND_RGBA_MAX)
-        size = (max(round(width * scale), 1), max(round(sheet_h * _FONT_SCALE * scale), 1))
+        size = (max(round(width * scale[0]), 1), max(round(sheet_h * _FONT_SCALE * scale[1]), 1))
         small = pygame.transform.smoothscale(big, size)
         small.fill((255, 255, 255, 0), special_flags=pygame.BLEND_RGBA_MAX)
         # the sheet's ink isn't fully opaque; the BIOS letters are solid white
@@ -136,39 +139,41 @@ class Lettering:
         del alpha
         return small
 
-    def item(self, text: str, scale: float) -> pygame.Surface:
+    def item(self, text: str, scale: Scale) -> pygame.Surface:
         """A menu text with its drop shadow, in a box as tall as the shell's texture."""
         front = self.white(text, scale)
         shadow = front.copy()
         shadow.fill((*_SHADOW_COLOR, 255), special_flags=pygame.BLEND_RGBA_MULT)
-        off = round(_SHADOW * scale)
-        out = pygame.Surface((front.get_width() + off, round(_TEXT_H * scale)), pygame.SRCALPHA)
-        top = round(0.7 * scale)  # with the sheet's own margin, capitals start at line 1
-        out.blit(shadow, (off, off + top))
+        off_x, off_y = round(_SHADOW * scale[0]), round(_SHADOW * scale[1])
+        out = pygame.Surface((front.get_width() + off_x, round(_TEXT_H * scale[1])), pygame.SRCALPHA)
+        top = round(0.7 * scale[1])  # with the sheet's own margin, capitals start at line 1
+        out.blit(shadow, (off_x, off_y + top))
         out.blit(front, (0, top))
         return out
 
 
-def arrow(scale: float, up: bool) -> pygame.Surface:
+def arrow(scale: Scale, up: bool) -> pygame.Surface:
     """A white triangle with the texts' drop shadow."""
     w, h = _ARROW
-    fine = scale * 4  # drawn larger and reduced, for smooth edges
+    kx, ky = scale[0] * 4, scale[1] * 4  # drawn larger and reduced, for smooth edges
     base, tip = (h, 0) if up else (0, h)
-    big = pygame.Surface((round((w + _SHADOW) * fine), round((h + _SHADOW) * fine)), pygame.SRCALPHA)
+    big = pygame.Surface((round((w + _SHADOW) * kx), round((h + _SHADOW) * ky)), pygame.SRCALPHA)
     big.fill((*_SHADOW_COLOR, 0))
     for d, color in ((_SHADOW, _SHADOW_COLOR), (0, (255, 255, 255))):
-        pygame.draw.polygon(big, color, [((x + d) * fine, (y + d) * fine)
+        pygame.draw.polygon(big, color, [((x + d) * kx, (y + d) * ky)
                                          for x, y in ((0, base), (w, base), (w / 2, tip))])
-    return pygame.transform.smoothscale(big, (round((w + _SHADOW) * scale), round((h + _SHADOW) * scale)))
+    return pygame.transform.smoothscale(big, (round((w + _SHADOW) * scale[0]), round((h + _SHADOW) * scale[1])))
 
 
 class Scene:
     def __init__(self, size: tuple[int, int], names: list[str], font_sheet: str, font_json: str,
-                 cursor_path: str, seed: int) -> None:
+                 cursor_path: str, seed: int, stretch: bool = False) -> None:
+        """stretch fills the screen, like a 4:3 console on a widescreen TV."""
         self.size = size
-        self.k = min(size[0] / NATIVE_W, size[1] / NATIVE_H)
-        self.ox = (size[0] - NATIVE_W * self.k) / 2
-        self.oy = (size[1] - NATIVE_H * self.k) / 2
+        kx, ky = size[0] / NATIVE_W, size[1] / NATIVE_H
+        self.k = (kx, ky) if stretch else (min(kx, ky),) * 2
+        self.ox = (size[0] - NATIVE_W * self.k[0]) / 2
+        self.oy = (size[1] - NATIVE_H * self.k[1]) / 2
         rand = BiosRand(seed)
         letters = Lettering(font_sheet, font_json)
 
@@ -179,9 +184,10 @@ class Scene:
             self._empty.blit(_to_surface(sphere(r.w, r.h)), r)
         self._title(letters)
 
-        banner_w, banner_h = round(_BANNER[0] * self.k), round(_BANNER[1] * self.k)
+        banner_w, banner_h = round(_BANNER[0] * self.k[0]), round(_BANNER[1] * self.k[1])
         self._banners = [_to_surface(generate(rand, banner_w, banner_h)) for _ in names]
-        self._texts = [(letters.item(n.upper(), self.k), letters.item(n.upper(), self.k * SELECTED_SCALE))
+        selected = self.k[0] * SELECTED_SCALE, self.k[1] * SELECTED_SCALE
+        self._texts = [(letters.item(n.upper(), self.k), letters.item(n.upper(), selected))
                        for n in names]
         self._cursor = self._make_cursor(cursor_path)
         self._arrows = arrow(self.k, up=True), arrow(self.k, up=False)
@@ -189,7 +195,7 @@ class Scene:
     # --------------------------------------------------------- coordinates
 
     def _xy(self, x: float, y: float) -> tuple[int, int]:
-        return round(self.ox + x * self.k), round(self.oy + (y - _TOP) * self.k)
+        return round(self.ox + x * self.k[0]), round(self.oy + (y - _TOP) * self.k[1])
 
     def _rect(self, x: float, y: float, w: float, h: float) -> pygame.Rect:
         x0, y0 = self._xy(x, y)
@@ -201,8 +207,8 @@ class Scene:
     def _make_background(self) -> pygame.Surface:
         w, h = self.size
         cx, cy, radius = _BACKGROUND
-        X = (np.arange(w) + 0.5 - self.ox) / self.k - cx
-        Y = (np.arange(h) + 0.5 - self.oy) / self.k + _TOP - cy
+        X = (np.arange(w) + 0.5 - self.ox) / self.k[0] - cx
+        Y = (np.arange(h) + 0.5 - self.oy) / self.k[1] + _TOP - cy
         t = np.hypot(X[None, :], Y[:, None]) / radius
         rgb = np.clip(np.rint(_mix(_LIGHT, _DARK, t) + _dither((h, w)) - 0.5), 0, 255).astype(np.uint8)
         return pygame.image.frombuffer(rgb.tobytes(), (w, h), "RGB")
@@ -214,9 +220,13 @@ class Scene:
         t = np.hypot(x[None, :] / 88, y[:, None] / 138)
         rgb = np.clip(np.rint(_mix(_TITLE_LIGHT, _TITLE_DARK, t)), 0, 255).astype(np.uint8)
         self._empty.blit(pygame.image.frombuffer(rgb.tobytes(), box.size, "RGB"), box)
-        pygame.draw.rect(self._empty, _TITLE_BORDER, box, width=round(2 * self.k))
+        face = self._empty.subsurface(box).copy()
+        self._empty.fill(_TITLE_BORDER, box)
+        inner = pygame.Rect((0, 0), box.size).inflate(-2 * round(2 * self.k[0]), -2 * round(2 * self.k[1]))
+        self._empty.blit(face, inner.move(box.topleft), inner)
         tx, ty, tw, th = _TITLE_TEXT
-        text = letters.white("MAIN MENU", self.k * tw / letters.width("MAIN MENU"))
+        fit = tw / letters.width("MAIN MENU")
+        text = letters.white("MAIN MENU", (self.k[0] * fit, self.k[1] * fit))
         ink = text.get_bounding_rect(min_alpha=128)
         area = self._rect(_TITLE_POS[0] + tx, _TITLE_POS[1] + ty, tw, th)
         self._empty.blit(text, (area.x - ink.x, area.centery - ink.centery))
@@ -226,7 +236,7 @@ class Scene:
         sx, sy = CURSOR_SIZE[0] / 31, CURSOR_SIZE[1] / 31
         u0, v0, u1, v1 = _CURSOR_TEXELS
         arrow = pygame.image.load(path).subsurface(_CURSOR_HD_BOX)
-        size = (round((u1 - u0) * sx * self.k), round((v1 - v0) * sy * self.k))
+        size = (round((u1 - u0) * sx * self.k[0]), round((v1 - v0) * sy * self.k[1]))
         return pygame.transform.smoothscale(arrow, size), (u0 * sx, v0 * sy)
 
     # ------------------------------------------------------------- drawing

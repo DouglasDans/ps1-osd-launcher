@@ -46,9 +46,11 @@ _READY_POLL = 0.5  # seconds between calls to ready()
 _live: LiveAudio | None = None
 
 
-def picture_size(screen_size: tuple[int, int]) -> tuple[int, int]:
-    """The largest 4:3 picture that fits the screen."""
+def picture_size(screen_size: tuple[int, int], stretch: bool = False) -> tuple[int, int]:
+    """The largest 4:3 picture that fits the screen, or all of it."""
     w, h = screen_size
+    if stretch:
+        return w, h
     scale = min(w / _NATIVE_W, h / _NATIVE_H)
     return round(_NATIVE_W * scale), round(_NATIVE_H * scale)
 
@@ -58,7 +60,7 @@ def play(screen: pygame.Surface, trace_path: str, audio_path: str | None = None,
          background: str | None = None, background_seconds: float = 0.0,
          textures_dir: str | None = None, use_gpu: bool = True, disc_check: float = 0.0,
          ready: Callable[[], bool] | None = None, max_wait: float = 60.0,
-         renderer: video.Renderer | None = None) -> bool:
+         renderer: video.Renderer | None = None, stretch: bool = False) -> bool:
     """Plays the intro up to the cut to the BIOS menu, then shows background
     for background_seconds. Returns False when the trace isn't available, so
     the caller can fall back to something else.
@@ -69,6 +71,7 @@ def play(screen: pygame.Surface, trace_path: str, audio_path: str | None = None,
     renderer is the one already open on the screen's window, which stays as
     it is; without it, the display is switched to one and back (use_gpu).
     textures_dir holds HD texture replacements (src.psx.textures).
+    stretch fills the screen, like a 4:3 console on a widescreen TV.
     resolution is the internal rendering resolution of the CPU renderer
     (default: the picture's); a lower one is scaled up to the screen."""
     if not os.path.exists(trace_path):
@@ -90,10 +93,10 @@ def play(screen: pygame.Surface, trace_path: str, audio_path: str | None = None,
     if renderer is None and use_gpu:
         renderer = open_renderer(size, flags)
     if renderer is not None:
-        w, h = picture_size(size)
+        w, h = picture_size(size, stretch)
         gpu = RendererGPU(renderer, (w, h), screen_size=size, texture_filter=texture_filter, replacements=hd)
     else:
-        w, h = resolution or picture_size(size)
+        w, h = resolution or picture_size(size, stretch)
         gpu = HiResGPU(scale=(w / _NATIVE_W, h / _NATIVE_H), texture_filter=texture_filter, replacements=hd)
     t0 = time.perf_counter()
     gpu.prepare(trace)
@@ -129,7 +132,7 @@ def play(screen: pygame.Surface, trace_path: str, audio_path: str | None = None,
             screen.blit(image, (0, 0))
             pygame.display.flip()
     else:
-        _run(trace, gpu, lambda frame: _blit(screen, frame), wait)
+        _run(trace, gpu, lambda frame: _blit(screen, frame, stretch), wait)
         image = _load_background(background, size) if background else None
         if image is not None:
             screen.blit(image, (0, 0))
@@ -176,10 +179,10 @@ def _load_sound(path: str) -> pygame.mixer.Sound | None:
         return None
 
 
-def _blit(screen: pygame.Surface, image) -> None:
+def _blit(screen: pygame.Surface, image, stretch: bool = False) -> None:
     h, w = image.shape[:2]
     surf = pygame.image.frombuffer(image, (w, h), "RGB")
-    size = picture_size(screen.get_size())
+    size = picture_size(screen.get_size(), stretch)
     if (w, h) != size:
         surf = pygame.transform.smoothscale(surf, size)
     screen.fill(image[0, 0].tolist())  # the flat edge color, extended to the sides

@@ -36,3 +36,14 @@ def load_disc_check(ini_path: str) -> float:
     except ValueError:
         log.warning("disc_check_seconds inválido — usando %.1fs", DEFAULT_DISC_CHECK)
         return DEFAULT_DISC_CHECK
+
+
+def load_stretch(ini_path: str) -> bool:
+    """[bios] stretch: fill a widescreen TV instead of keeping 4:3."""
+    parser = configparser.ConfigParser()
+    parser.read(ini_path)
+    try:
+        return parser.getboolean("bios", "stretch", fallback=False)
+    except ValueError:
+        log.warning("stretch inválido — mantendo a imagem em 4:3")
+        return False
