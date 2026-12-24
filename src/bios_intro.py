@@ -34,12 +34,18 @@ from src.psx.gpurender import RendererGPU, close_renderer, display_flags, open_r
 from src.psx.hires import HiResGPU
 from src.psx.live_audio import LiveAudio
 from src.psx.spu import SAMPLE_RATE
-from src.psx.trace import load
+from src.psx.trace import Field, load
 
 log = logging.getLogger("ps1.bios_intro")
 
 # the Sony screen is 640x480 (interlaced on the console)
 _NATIVE_W, _NATIVE_H = 640, 480
+
+# The recording is of the SCPH-5501, with the TM under the diamond. It goes where
+# the SCPH-7001 has it, after "ENTERTAINMENT": same baseline and same spacing,
+# in proportion to the size of the lettering.
+_TM_CORNERS = ((340, 359), (364, 359), (340, 371), (364, 371))
+_TM_MOVE = (109, 69)
 
 _READY_POLL = 0.5  # seconds between calls to ready()
 
@@ -53,6 +59,20 @@ def picture_size(screen_size: tuple[int, int], stretch: bool = False) -> tuple[i
         return w, h
     scale = min(w / _NATIVE_W, h / _NATIVE_H)
     return round(_NATIVE_W * scale), round(_NATIVE_H * scale)
+
+
+def move_trademark(fields: list[Field]) -> int:
+    """Changes the corners of the TM's quads. Returns how many there were."""
+    old = [y << 16 | x for x, y in _TM_CORNERS]
+    new = [y + _TM_MOVE[1] << 16 | x + _TM_MOVE[0] for x, y in _TM_CORNERS]
+    moved = 0
+    for field in fields:
+        for i in range(len(field.gpu) - 6):  # corners alternate with texture coordinates
+            if field.gpu[i][1] == old[0] and [word for _, word in field.gpu[i:i + 7:2]] == old:
+                for n, corner in enumerate(new):
+                    field.gpu[i + 2 * n] = field.gpu[i][0], corner
+                moved += 1
+    return moved
 
 
 def play(screen: pygame.Surface, trace_path: str, audio_path: str | None = None,
@@ -82,6 +102,7 @@ def play(screen: pygame.Surface, trace_path: str, audio_path: str | None = None,
     except (OSError, ValueError):
         log.exception("Trace da intro inválido: %s", trace_path)
         return False
+    move_trademark(trace.fields)
 
     global _live
     stop_audio()
