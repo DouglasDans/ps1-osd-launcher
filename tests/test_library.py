@@ -280,6 +280,17 @@ def test_window_with_discs_fits_the_screen(display, scene, monkeypatch, count):
     assert all(0 < x < 1920 and 0 < y < 1080 for x, y in places)
 
 
+def test_arrow_does_not_depend_on_the_length_of_the_name(display, scene, monkeypatch):
+    """At the end of a long name it ended up on the window's edge."""
+    places = []
+    monkeypatch.setattr(scene, "_draw_cursor", lambda d, x, y, *a: places.append((x, y)))
+    for label in ("Disc 1", "Simulation Mode"):
+        discs = (Disc(label, "/a", "a"), Disc("Other", "/b", "b"))
+        scene._draw_window(display, Game("GT 2", "/a", "a", discs=discs), 0, 1.0)
+
+    assert len(places) == 2 and places[0] == places[1]
+
+
 def test_window_opens_without_new_pictures(display, scene, monkeypatch):
     """Making them takes long enough on the Pi to be seen as a flash."""
     system = System("S", [_discs()], "S")

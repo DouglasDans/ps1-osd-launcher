@@ -33,6 +33,7 @@ _BAR = (_LEFT, 918, _RIGHT - _LEFT, 76)
 _BAR_COLOR = (57, 57, 140)
 _WINDOW_W, _WINDOW_HEAD, _WINDOW_FOOT = 1080, 130, 50  # around the list of discs
 _DISC_H, _DISC_BANNER = 108, (640, 92)
+_DISC_CURSOR = 14  # below the middle of the name, which stays readable
 _DISCS_H = 700  # the most the list takes; more discs than fit get closer
 _SHADE = 90  # how dark the rest gets behind the window
 _PEG, _BAR_PEG = 16, 32  # spheres at the corners of the blocks and of the bar
@@ -249,9 +250,8 @@ class LibraryScene:
             text = self._text(each.label, 1.0, _DISC_BANNER[0] - 150)
             for image in (self._disc_banner, text):
                 self._center(display, image, list_x, row_y, round(opacity * light), 255, scale)
-            if i == disc:  # at the end of the name, not to cover it
-                cursor = list_x + text.get_width() / self._u / 2, row_y
-        self._draw_cursor(display, *cursor, opacity)
+            if i == disc:  # like the menu's: in the middle, however long the name is
+                self._draw_cursor(display, list_x, row_y + _DISC_CURSOR, opacity)
 
     def _draw_tabs(self, display: Display, systems: list[System], system: int, shift: float) -> None:
         """The selected system is always in the middle; the others, smaller and dimmer, slide past it."""
