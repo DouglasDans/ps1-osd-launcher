@@ -74,10 +74,8 @@ def get_action(event: pygame.event.Event) -> Action | None:
             action = Action.UP
         elif event.button == 12:   # SDL_CONTROLLER_BUTTON_DPAD_DOWN
             action = Action.DOWN
-        elif event.button == 0:    # SDL_CONTROLLER_BUTTON_A
+        elif event.button in (0, 1, 2, 3):  # A/B/X/Y: na BIOS qualquer um dos quatro confirma
             action = Action.CONFIRM
-        elif event.button == 1:    # SDL_CONTROLLER_BUTTON_B
-            action = Action.BACK
 
     if action is None:
         return None

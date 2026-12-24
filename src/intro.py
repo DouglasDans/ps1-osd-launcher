@@ -44,15 +44,6 @@ def wait_system_ready(timeout: float = 30.0) -> None:
     )
 
 
-def show_splash(screen: pygame.Surface, splash_path: str | None) -> None:
-    if not splash_path or not os.path.exists(splash_path):
-        return
-    img = pygame.image.load(splash_path).convert()
-    img = pygame.transform.scale(img, screen.get_size())
-    screen.blit(img, (0, 0))
-    pygame.display.flip()
-
-
 _KDSETMODE = 0x4B3A
 _KD_GRAPHICS = 0x01
 _KD_TEXT = 0x00

@@ -1,145 +1,156 @@
-import glob
+"""The launcher's menu: the BIOS shell's behavior with our apps as its items.
+
+What was measured on the SCPH-5501 (tools/psxtrace, one step per field):
+a move takes the cursor along at once and the text grows one field later;
+the ends of the list don't wrap; any of the four face buttons confirms, the
+cursor disappears and the text fades to black in 30 fields; then only the
+background is left. The BIOS menu makes no sound.
+"""
+
 import logging
 import os
-import random
 import subprocess
 import sys
 import time
 
 import pygame
 
-log = logging.getLogger("ps1.menu")
-
-from src import controller
+from src import bios_shell, controller
 from src.controller import Action
-from src.ps1_font import PS1Font
+
+log = logging.getLogger("ps1.menu")
 
 IS_PI = os.path.exists("/dev/fb0")
 
 PS1_FONT_SHEET = "assets/ps1_font_sheet.png"
 PS1_FONT_JSON = "assets/ps1_font.json"
-BG_PATH = "assets/ps1-bios.jpg"
-MAIN_MENU_IMG_PATH = "assets/main-menu.png"
-SPLASH_DIR = "assets/items-splash"
 CURSOR_PATH = "assets/cursor.png"
 
 WIDTH, HEIGHT = 1920, 1080
+FIELDS_PER_SECOND = 60
 
-# Uppercase glyphs are ~280px tall in the sprite sheet (4x upscaled, fd172ac).
-# Scale to match the original font sizes (42px / 58px).
-FONT_SCALE = 0.175
-FONT_SCALE_SELECTED = 0.2175
-ITEM_X = 210
-ITEM_START_Y = 320
-ITEM_SPACING = 160
-
-COLOR_TEXT = (255, 255, 255)
-COLOR_SHADOW = (0, 0, 0)
-SHADOW_OFFSET = (5, 5)
-
-SPLASH_BASE_W = 500
-SPLASH_BASE_H = 130
-VISIBLE_COUNT = 4
-SLIDE_DURATION = 120
-
-CURSOR_HEIGHT = 50
-CURSOR_Y_OVERLAP_RATIO = 0.5
+CURSOR_Y_OVERLAP_RATIO = 0.47  # the BIOS cursor starts 15 lines above the text's bottom
+FADE_START, FADE_STEP = 0x74, 4  # text brightness (0x80 = normal)
+BACKGROUND_FIELDS = 32  # background alone before the items show up
+SLIDE_FIELDS = 7  # list scroll; ours, the BIOS list never scrolls
 
 
-def _load_splashes(apps: list) -> list[pygame.Surface]:
-    paths = sorted(glob.glob(f"{SPLASH_DIR}/*.png"))
-    random.shuffle(paths)
-    result = []
-    for i in range(len(apps)):
-        path = paths[i % len(paths)]
-        img = pygame.image.load(path).convert_alpha()
-        result.append(pygame.transform.smoothscale(img, (SPLASH_BASE_W, SPLASH_BASE_H)))
-    return result
-
-
-def _cursor_position(splash_x: int, splash_w: int, text_y: int, text_h: int, cursor_h: int) -> tuple[int, int]:
+def _cursor_position(splash_x: int, splash_w: int, text_y: float, text_h: float, cursor_h: int) -> tuple[int, float]:
     cursor_x = splash_x + splash_w // 2
     cursor_y = text_y + text_h - int(cursor_h * CURSOR_Y_OVERLAP_RATIO)
     return cursor_x, cursor_y
 
 
-def run(screen: pygame.Surface, apps: list[tuple[str, str]]) -> None:
-    font = PS1Font(PS1_FONT_SHEET, PS1_FONT_JSON)
+def make_scene(size: tuple[int, int], apps: list[tuple[str, str]], seed: int | None = None) -> bios_shell.Scene:
+    """A new set of banners every time, like every boot of the console."""
+    if seed is None:
+        seed = int.from_bytes(os.urandom(4), "little")
+    return bios_shell.Scene(size, [name for name, _ in apps], PS1_FONT_SHEET, PS1_FONT_JSON, CURSOR_PATH, seed)
 
-    bg_raw = pygame.image.load(BG_PATH).convert()
-    bg = pygame.transform.scale(bg_raw, (WIDTH, HEIGHT))
 
-    _raw_menu_img = pygame.image.load(MAIN_MENU_IMG_PATH).convert()
-    orig_w, orig_h = _raw_menu_img.get_size()
-    box_h = 90
-    box_w = int(orig_w * box_h / orig_h)
-    main_menu_img = pygame.transform.scale(_raw_menu_img, (box_w, box_h))
+class MenuState:
+    """What the menu shows, advanced one field at a time."""
 
-    splashes = _load_splashes(apps)
+    def __init__(self, count: int) -> None:
+        self.count = count
+        self.selected = 0
+        self.first = 0
+        self.grown: int | None = None
+        self.fade: int | None = None  # brightness of the confirmed text
+        self._slide = 0
+        self._slide_dir = 0
 
-    cursor_raw = pygame.image.load(CURSOR_PATH).convert_alpha()
-    cursor_w = int(cursor_raw.get_width() * CURSOR_HEIGHT / cursor_raw.get_height())
-    cursor_img = pygame.transform.smoothscale(cursor_raw, (cursor_w, CURSOR_HEIGHT))
+    def move(self, step: int) -> None:
+        target = self.selected + step
+        if self.fade is not None or not 0 <= target < self.count:
+            return
+        self.selected = target
+        self.grown = None
+        first = max(min(self.first, target), target - bios_shell.VISIBLE_ITEMS + 1)
+        if first != self.first:
+            self._slide, self._slide_dir = SLIDE_FIELDS, 1 if first > self.first else -1
+        self.first = first
 
-    selected = 0
-    scroll_offset = 0
-    slide_start = 0
-    slide_dir = 0
+    def confirm(self) -> None:
+        if self.fade is None and self.count:
+            self.grown = self.selected
+            self.fade = FADE_START
+
+    @property
+    def faded(self) -> bool:
+        return self.fade is not None and self.fade < 0
+
+    def tick(self) -> None:
+        if self.fade is not None:
+            self.fade -= FADE_STEP
+        elif self.count:
+            self.grown = self.selected
+        self._slide = max(self._slide - 1, 0)
+
+    @property
+    def shift(self) -> float:
+        return self._slide_dir * self._slide / SLIDE_FIELDS * bios_shell.ITEM_SPACING
+
+    def view(self) -> dict:
+        """Arguments for Scene.draw."""
+        y = bios_shell.ITEM_Y + (self.selected - self.first) * bios_shell.ITEM_SPACING + self.shift
+        text_h = 24 * bios_shell.SELECTED_SCALE
+        cursor = None
+        if self.count and self.fade is None:
+            cursor = _cursor_position(bios_shell.ITEM_X - 108, 216, y - text_h / 2, text_h,
+                                      bios_shell.CURSOR_SIZE[1])
+        return dict(first=self.first, grown=self.grown, cursor=cursor, shift=self.shift,
+                    dim=None if self.fade is None else (self.selected, max(self.fade, 0)))
+
+
+def show_background(screen: pygame.Surface, scene: bios_shell.Scene) -> None:
+    screen.blit(scene.background, (0, 0))
+    pygame.display.flip()
+
+
+def hold_background(screen: pygame.Surface, scene: bios_shell.Scene, since: float | None = None) -> None:
+    """The background alone for as long as the shell shows it (from `since`, perf_counter)."""
+    show_background(screen, scene)
+    end = (time.perf_counter() if since is None else since) + BACKGROUND_FIELDS / FIELDS_PER_SECOND
+    while (left := end - time.perf_counter()) > 0:
+        pygame.event.get()
+        time.sleep(min(left, 0.01))
+
+
+def run(screen: pygame.Surface, apps: list[tuple[str, str]], scene: bios_shell.Scene | None = None) -> None:
+    scene = scene or make_scene(screen.get_size(), apps)
+    state = MenuState(len(apps))
     clock = pygame.time.Clock()
-    transitioning = False
-    transition_start = 0
-    TRANSITION_DURATION = 800
+    shown = None
 
     while True:
-        now = pygame.time.get_ticks()
+        for event in pygame.event.get():
+            action = controller.get_action(event)
+            if action in (Action.QUIT, Action.BACK):
+                return
+            if action == Action.UP:
+                state.move(-1)
+            elif action == Action.DOWN:
+                state.move(1)
+            elif action == Action.CONFIRM and state.fade is None:
+                log.info("Selecionado: %s", apps[state.selected][0])
+                state.confirm()
 
-        if transitioning:
-            t = min((now - transition_start) / TRANSITION_DURATION, 1.0)
-            if t >= 1.0:
-                screen = _launch(apps[selected][1])
-                transitioning = False
-                bg_raw = pygame.image.load(BG_PATH).convert()
-                bg = pygame.transform.scale(bg_raw, (WIDTH, HEIGHT))
-                t = 0.0
-            selected_color = (int(255 * (1 - t)), int(255 * (1 - t)), int(255 * (1 - t)))
-        else:
-            selected_color = COLOR_TEXT
-            for event in pygame.event.get():
-                action = controller.get_action(event)
+        if state.faded:
+            hold_background(screen, scene)
+            screen = _launch(apps[state.selected][1])
+            hold_background(screen, scene)
+            pygame.event.clear()
+            state.fade, state.grown, shown = None, None, None
+            continue
 
-                if action in (Action.QUIT, Action.BACK):
-                    return
-
-                if action == Action.UP:
-                    selected = (selected - 1) % len(apps)
-                    if selected == len(apps) - 1:
-                        new_offset = max(0, len(apps) - VISIBLE_COUNT)
-                    else:
-                        new_offset = min(scroll_offset, selected)
-                    if new_offset != scroll_offset:
-                        slide_dir = -1
-                        slide_start = now
-                    scroll_offset = new_offset
-
-                if action == Action.DOWN:
-                    selected = (selected + 1) % len(apps)
-                    if selected == 0:
-                        new_offset = 0
-                    else:
-                        new_offset = max(scroll_offset, selected - VISIBLE_COUNT + 1)
-                    if new_offset != scroll_offset:
-                        slide_dir = 1
-                        slide_start = now
-                    scroll_offset = new_offset
-
-                if action == Action.CONFIRM:
-                    log.info("Selecionado: %s", apps[selected][0])
-                    transitioning = True
-                    transition_start = now
-
-        _draw(screen, bg, font, main_menu_img, apps, splashes, cursor_img, selected, scroll_offset, now, slide_start, slide_dir, selected_color)
-        pygame.display.flip()
-        clock.tick(30)
+        view = state.view()
+        if view != shown:
+            scene.draw(screen, **view)
+            pygame.display.flip()
+            shown = view
+        state.tick()
+        clock.tick(FIELDS_PER_SECOND)
 
 
 def _launch(cmd: str) -> pygame.Surface:
@@ -165,58 +176,3 @@ def _launch(cmd: str) -> pygame.Surface:
     pygame.mouse.set_visible(False)
     pygame.event.clear()
     return screen
-
-
-def _draw(
-    screen: pygame.Surface,
-    bg: pygame.Surface,
-    font: PS1Font,
-    main_menu_img: pygame.Surface,
-    apps: list[tuple[str, str]],
-    splashes: list[pygame.Surface],
-    cursor_img: pygame.Surface,
-    selected: int,
-    scroll_offset: int,
-    now: int,
-    slide_start: int,
-    slide_dir: int,
-    selected_color: tuple[int, int, int] = COLOR_TEXT,
-) -> None:
-    screen.blit(bg, (0, 0))
-    screen.blit(main_menu_img, (WIDTH - main_menu_img.get_width() - 60, 60))
-
-    elapsed = now - slide_start
-    if slide_start > 0 and elapsed < SLIDE_DURATION:
-        t = elapsed / SLIDE_DURATION
-        y_offset = int((1 - t) * ITEM_SPACING * slide_dir)
-    else:
-        y_offset = 0
-
-    visible = apps[scroll_offset : scroll_offset + VISIBLE_COUNT]
-    for i, (name, _) in enumerate(visible):
-        real_index = scroll_offset + i
-        is_selected = (real_index == selected)
-        splash_surf = splashes[real_index]
-        splash_w = splash_surf.get_width()
-        splash_h = splash_surf.get_height()
-
-        y_center = ITEM_START_Y + i * ITEM_SPACING + y_offset
-        splash_y = y_center - splash_h // 2
-
-        screen.blit(splash_surf, (ITEM_X, splash_y))
-
-        scale = FONT_SCALE_SELECTED if is_selected else FONT_SCALE
-        text = name.upper()
-        text_w = font.text_width(text, scale=scale)
-        text_h = max((int(font.glyphs[c].get_size()[1] * scale) for c in text if c in font.glyphs), default=int(font.line_height * scale))
-        splash_cx = ITEM_X + splash_w // 2
-        text_x = splash_cx - text_w // 2
-        text_y = splash_y + (splash_h - text_h) // 2
-
-        color = selected_color if is_selected else COLOR_TEXT
-        font.render(screen, text, text_x + SHADOW_OFFSET[0], text_y + SHADOW_OFFSET[1], color=COLOR_SHADOW, scale=scale)
-        font.render(screen, text, text_x, text_y, color=color, scale=scale)
-
-        if is_selected:
-            cursor_x, cursor_y = _cursor_position(ITEM_X, splash_w, text_y, text_h, cursor_img.get_height())
-            screen.blit(cursor_img, (cursor_x, cursor_y))

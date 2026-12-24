@@ -1,16 +1,13 @@
 #!/usr/bin/env bash
-# Records the Sony intro of a PS1 BIOS into assets/bios_intro.trace and
-# pre-renders its jingle into assets/bios_intro.wav.
+# Records the Sony intro of a PS1 BIOS into assets/bios_intro.trace.
 # usage: tools/make_bios_intro.sh <bios.bin>
 #
 # With REALESRGAN pointing to a realesrgan-ncnn-vulkan binary (its models/
 # folder next to it), the logo textures are also upscaled into
 # assets/bios_textures/ (HD replacements; JINC2 filtering is used without them).
 #
-# CD_SPINUP (seconds) is how long the empty drive keeps trying to read before
-# the BIOS gives up and cuts to its menu. 4.8 matches the DuckStation
-# recording (the Sony screen holds ~9.5s after it is complete); 9.8 holds it
-# 5s longer, covering more of the Pi's boot.
+# The wait for the drive isn't recorded: disc_check_seconds in apps.ini sets it
+# when the intro plays, and the jingle is synthesized from the trace then.
 set -euo pipefail
 
 bios="${1:?usage: $0 <bios.bin>}"
@@ -20,10 +17,9 @@ export PYGAME_HIDE_SUPPORT_PROMPT=1
 [ -x "$python" ] || python=python3
 
 make -s -C "$root/tools/psxtrace"
-CD_SPINUP="${CD_SPINUP:-9.8}" "$root/tools/psxtrace/psxtrace" "$bios" "$root/assets/bios_intro.trace" \
+env -u CD_SPINUP "$root/tools/psxtrace/psxtrace" "$bios" "$root/assets/bios_intro.trace" \
     2> >(grep -v '^\[post' >&2)
-(cd "$root" && "$python" -m src.psx.replay assets/bios_intro.trace assets/bios_intro.wav)
-echo "intro salva em $root/assets/bios_intro.{trace,wav}"
+echo "intro salva em $root/assets/bios_intro.trace"
 
 if [ -n "${REALESRGAN:-}" ]; then
     rm -rf "$root/assets/bios_textures"

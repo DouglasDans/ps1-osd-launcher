@@ -1,0 +1,240 @@
+"""The SCPH-5501 shell's main menu, drawn at the screen's resolution.
+
+Every position, size and color below is what the BIOS sends to the GPU in its
+640x480 picture (recorded with tools/psxtrace, PAD=...). Nothing is a
+screenshot: the background, the spheres and the title box are gradients
+computed per pixel, the banners are generated on every boot with the shell's
+own algorithm (src.psx.banner), and the texts use the HD version of the BIOS
+font. The original has two items (y 232 and 332); a longer list goes on with
+the same spacing and scrolls.
+"""
+
+import math
+
+import numpy as np
+import pygame
+
+from src.psx.banner import BiosRand, generate
+from src.ps1_font import PS1Font
+
+NATIVE_W, NATIVE_H = 640, 478  # the display area starts at line 2
+_TOP = 2
+
+_LIGHT, _DARK = (0x80, 0x80, 0xFF), (0x00, 0x00, 0x20)
+# gradients peak at the center of a pixel, hence the halves
+_BACKGROUND = (320.5, 240.5, 290)  # center and radius
+_SPHERES = ((97, 15, 104, 104), (239, 319, 120, 120), (174, 66, 79, 79), (207, 327, 59, 59))
+# inside its 120x120 texture: center, radius, and the highlight's position
+_SPHERE_TEXELS, _SPHERE_CENTER, _SPHERE_RADIUS, _SPHERE_LIGHT = 120, 60.5, 59.0, 48.5
+
+ITEM_X, ITEM_Y, ITEM_SPACING = 160, 232, 100  # centers
+VISIBLE_ITEMS = 3
+_BANNER = (216, 70)
+_TEXT_H = 24
+SELECTED_SCALE = 1.25
+CURSOR_SIZE = (42, 32)
+_CURSOR_TEXELS = (4, 4, 28, 28)  # where the arrow is in its 31x31 texel sprite
+_CURSOR_HD_BOX = (2, 2, 96, 96)  # where it is in assets/cursor.png
+
+_TITLE_POS, _TITLE_SIZE = (452, 44), (172, 47)
+_TITLE_BORDER = (57, 74, 231)
+_TITLE_LIGHT, _TITLE_DARK = (50, 67, 208), (0, 0, 16)
+_TITLE_TEXT = (16, 15, 143, 17)
+
+# the BIOS lettering in its 24-line textures
+_SHADOW, _SHADOW_COLOR = 2, (24, 24, 24)
+_FONT_SCALE = 0.082  # HD sheet pixels -> BIOS pixels (capitals are 19 lines tall)
+_LETTER_GAP, _WORD_GAP = 2.6, 11.5
+_TIGHT_PAIRS = {"LA", "AY", "YA", "LY", "LT", "AT", "TA", "AV", "VA", "PA", "TO"}
+
+
+def _to_surface(rgba: np.ndarray) -> pygame.Surface:
+    h, w = rgba.shape[:2]
+    return pygame.image.frombuffer(np.ascontiguousarray(rgba, dtype=np.uint8).tobytes(), (w, h), "RGBA")
+
+
+def _mix(light, dark, t: np.ndarray) -> np.ndarray:
+    t = np.clip(t, 0, 1)[..., None]
+    return np.array(light) * (1 - t) + np.array(dark) * t
+
+
+def _dither(shape: tuple[int, int]) -> np.ndarray:
+    """Sub-level noise, so the dark gradients don't band on an 8-bit screen."""
+    return np.random.default_rng(5501).random((*shape, 1))
+
+
+def sphere(width: int, height: int) -> np.ndarray:
+    """RGBA of a sphere: a gradient from the off-center highlight to the rim."""
+    x = (np.arange(width) + 0.5) / width * _SPHERE_TEXELS
+    y = (np.arange(height) + 0.5) / height * _SPHERE_TEXELS
+    X, Y = np.meshgrid(x, y)
+    dx, dy = X - _SPHERE_LIGHT, Y - _SPHERE_LIGHT
+    dist = np.maximum(np.hypot(dx, dy), 1e-6)
+    ux, uy = dx / dist, dy / dist
+    # distance from the highlight to the rim along that direction
+    o = _SPHERE_CENTER - _SPHERE_LIGHT
+    b = ux * o + uy * o
+    rim = b + np.sqrt(np.maximum(b * b - 2 * o * o + _SPHERE_RADIUS ** 2, 0))
+    rgb = _mix(_LIGHT, _DARK, dist / rim) + _dither(X.shape) - 0.5
+    pixel = _SPHERE_TEXELS / width
+    from_rim = _SPHERE_RADIUS - np.hypot(X - _SPHERE_CENTER, Y - _SPHERE_CENTER)
+    alpha = np.clip(from_rim / pixel + 0.5, 0, 1) * 255
+    return np.clip(np.rint(np.dstack([rgb, alpha])), 0, 255).astype(np.uint8)
+
+
+class Lettering:
+    """Texts in the BIOS font, laid out like the shell's own textures."""
+
+    def __init__(self, sheet_path: str, json_path: str) -> None:
+        self._font = PS1Font(sheet_path, json_path)
+        self._tight: dict[str, tuple[pygame.Surface, float]] = {}
+
+    def _glyph(self, ch: str) -> pygame.Surface:
+        if ch not in self._tight:
+            g = self._font.glyphs[ch]
+            box = g.get_bounding_rect(min_alpha=128)
+            self._tight[ch] = g.subsurface((box.x, 0, box.w, g.get_height()))
+        return self._tight[ch]
+
+    def _layout(self, text: str) -> tuple[list[tuple[str, float]], float]:
+        """Letters with their x, and the total width, in BIOS pixels."""
+        placed, x, previous = [], 0.0, None
+        for ch in text:
+            if ch not in self._font.glyphs:
+                if placed:
+                    x += _WORD_GAP - (_LETTER_GAP if previous else 0)
+                previous = None
+                continue
+            if previous and previous + ch in _TIGHT_PAIRS:
+                x -= _LETTER_GAP - 0.4
+            placed.append((ch, x))
+            x += self._glyph(ch).get_width() * _FONT_SCALE + _LETTER_GAP
+            previous = ch
+        return placed, max(x - _LETTER_GAP, 0.0) if placed else 0.0
+
+    def width(self, text: str) -> float:
+        return self._layout(text)[1]
+
+    def white(self, text: str, scale: float) -> pygame.Surface:
+        """Plain white lettering; scale is output pixels per BIOS pixel."""
+        placed, width = self._layout(text)
+        sheet_h = max((self._glyph(ch).get_height() for ch, _ in placed), default=1)
+        big = pygame.Surface((max(math.ceil(width / _FONT_SCALE), 1), sheet_h), pygame.SRCALPHA)
+        big.fill((255, 255, 255, 0))
+        for ch, x in placed:
+            big.blit(self._glyph(ch), (round(x / _FONT_SCALE), 0), special_flags=pygame.BLEND_RGBA_MAX)
+        size = (max(round(width * scale), 1), max(round(sheet_h * _FONT_SCALE * scale), 1))
+        small = pygame.transform.smoothscale(big, size)
+        small.fill((255, 255, 255, 0), special_flags=pygame.BLEND_RGBA_MAX)
+        # the sheet's ink isn't fully opaque; the BIOS letters are solid white
+        alpha = pygame.surfarray.pixels_alpha(small)
+        alpha[:] = np.clip((alpha.astype(np.int32) - 24) * 255 // 190, 0, 255)
+        del alpha
+        return small
+
+    def item(self, text: str, scale: float) -> pygame.Surface:
+        """A menu text with its drop shadow, in a box as tall as the shell's texture."""
+        front = self.white(text, scale)
+        shadow = front.copy()
+        shadow.fill((*_SHADOW_COLOR, 255), special_flags=pygame.BLEND_RGBA_MULT)
+        off = round(_SHADOW * scale)
+        out = pygame.Surface((front.get_width() + off, round(_TEXT_H * scale)), pygame.SRCALPHA)
+        top = round(0.7 * scale)  # with the sheet's own margin, capitals start at line 1
+        out.blit(shadow, (off, off + top))
+        out.blit(front, (0, top))
+        return out
+
+
+class Scene:
+    def __init__(self, size: tuple[int, int], names: list[str], font_sheet: str, font_json: str,
+                 cursor_path: str, seed: int) -> None:
+        self.size = size
+        self.k = min(size[0] / NATIVE_W, size[1] / NATIVE_H)
+        self.ox = (size[0] - NATIVE_W * self.k) / 2
+        self.oy = (size[1] - NATIVE_H * self.k) / 2
+        rand = BiosRand(seed)
+        letters = Lettering(font_sheet, font_json)
+
+        self.background = self._make_background()
+        self._empty = self.background.copy()
+        for x, y, w, h in _SPHERES:
+            r = self._rect(x, y, w, h)
+            self._empty.blit(_to_surface(sphere(r.w, r.h)), r)
+        self._title(letters)
+
+        banner_w, banner_h = round(_BANNER[0] * self.k), round(_BANNER[1] * self.k)
+        self._banners = [_to_surface(generate(rand, banner_w, banner_h)) for _ in names]
+        self._texts = [(letters.item(n.upper(), self.k), letters.item(n.upper(), self.k * SELECTED_SCALE))
+                       for n in names]
+        self._cursor = self._make_cursor(cursor_path)
+
+    # --------------------------------------------------------- coordinates
+
+    def _xy(self, x: float, y: float) -> tuple[int, int]:
+        return round(self.ox + x * self.k), round(self.oy + (y - _TOP) * self.k)
+
+    def _rect(self, x: float, y: float, w: float, h: float) -> pygame.Rect:
+        x0, y0 = self._xy(x, y)
+        x1, y1 = self._xy(x + w, y + h)
+        return pygame.Rect(x0, y0, x1 - x0, y1 - y0)
+
+    # -------------------------------------------------------- static parts
+
+    def _make_background(self) -> pygame.Surface:
+        w, h = self.size
+        cx, cy, radius = _BACKGROUND
+        X = (np.arange(w) + 0.5 - self.ox) / self.k - cx
+        Y = (np.arange(h) + 0.5 - self.oy) / self.k + _TOP - cy
+        t = np.hypot(X[None, :], Y[:, None]) / radius
+        rgb = np.clip(np.rint(_mix(_LIGHT, _DARK, t) + _dither((h, w)) - 0.5), 0, 255).astype(np.uint8)
+        return pygame.image.frombuffer(rgb.tobytes(), (w, h), "RGB").convert()
+
+    def _title(self, letters: Lettering) -> None:
+        box = self._rect(*_TITLE_POS, *_TITLE_SIZE)
+        x = (np.arange(box.w) + 0.5) / box.w * _TITLE_SIZE[0] - _TITLE_SIZE[0] / 2
+        y = (np.arange(box.h) + 0.5) / box.h * _TITLE_SIZE[1] - _TITLE_SIZE[1] / 2
+        t = np.hypot(x[None, :] / 88, y[:, None] / 138)
+        rgb = np.clip(np.rint(_mix(_TITLE_LIGHT, _TITLE_DARK, t)), 0, 255).astype(np.uint8)
+        self._empty.blit(pygame.image.frombuffer(rgb.tobytes(), box.size, "RGB"), box)
+        pygame.draw.rect(self._empty, _TITLE_BORDER, box, width=round(2 * self.k))
+        tx, ty, tw, th = _TITLE_TEXT
+        text = letters.white("MAIN MENU", self.k * tw / letters.width("MAIN MENU"))
+        ink = text.get_bounding_rect(min_alpha=128)
+        area = self._rect(_TITLE_POS[0] + tx, _TITLE_POS[1] + ty, tw, th)
+        self._empty.blit(text, (area.x - ink.x, area.centery - ink.centery))
+
+    def _make_cursor(self, path: str) -> tuple[pygame.Surface, tuple[float, float]]:
+        """The HD arrow at the size the BIOS shows it, and its offset in the sprite."""
+        sx, sy = CURSOR_SIZE[0] / 31, CURSOR_SIZE[1] / 31
+        u0, v0, u1, v1 = _CURSOR_TEXELS
+        arrow = pygame.image.load(path).convert_alpha().subsurface(_CURSOR_HD_BOX)
+        size = (round((u1 - u0) * sx * self.k), round((v1 - v0) * sy * self.k))
+        return pygame.transform.smoothscale(arrow, size), (u0 * sx, v0 * sy)
+
+    # ------------------------------------------------------------- drawing
+
+    def draw(self, screen: pygame.Surface, *, first: int = 0, grown: int | None = None,
+             cursor: tuple[float, float] | None = None, shift: float = 0.0,
+             dim: tuple[int, int] | None = None) -> None:
+        """The menu with the items from `first` on.
+
+        grown: the item in the selected size. cursor: the sprite's position in
+        BIOS pixels. shift: vertical offset of the list while it scrolls.
+        dim: (item, 0-128), brightness of a confirmed item's text."""
+        screen.blit(self._empty, (0, 0))
+        slots = range(first, min(first + VISIBLE_ITEMS, len(self._texts)))
+        for i in slots:
+            y = ITEM_Y + (i - first) * ITEM_SPACING + shift
+            screen.blit(self._banners[i], self._xy(ITEM_X - _BANNER[0] / 2, y - _BANNER[1] / 2 - 1))
+        for i in slots:
+            y = ITEM_Y + (i - first) * ITEM_SPACING + shift
+            text = self._texts[i][i == grown]
+            if dim is not None and dim[0] == i:
+                level = min(dim[1] * 2, 255)
+                text = text.copy()
+                text.fill((level, level, level, 255), special_flags=pygame.BLEND_RGBA_MULT)
+            x, cy = self._xy(ITEM_X + 0.5, y)
+            screen.blit(text, (x - text.get_width() // 2, cy - text.get_height() // 2))
+        if cursor is not None:
+            arrow, (dx, dy) = self._cursor
+            screen.blit(arrow, self._xy(cursor[0] + dx, cursor[1] + dy))
