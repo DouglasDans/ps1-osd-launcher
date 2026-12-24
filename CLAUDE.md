@@ -233,7 +233,7 @@ journalctl -p err -b --no-pager
 - **Uma janela só** (`src/display.py`): intro e menu usam o mesmo renderer de GPU; a janela só fecha para abrir um app (libera o DRM)
 - **Logo em vetor** (`tools/vector_logo.py`): substitui o Real-ESRGAN, que entortava retas; o contorno é ajustado aos pixels da BIOS
 - **Dois itens por vez**, nos lugares da BIOS, com setas quando há mais acima/abaixo; o item que sai e o que entra esmaecem durante a rolagem
-- **Proporção da imagem**: `[bios] stretch` do `apps.ini`; `yes` estica o 4:3 na tela toda (intro e menu, já desenhados em 1920×1080), `no` usa 1440×1080 centrado, com a cor da borda estendida para os lados
+- **Proporção da imagem**: `[bios] stretch_intro` (yes) e `stretch_menu` (no) do `apps.ini`; `yes` estica o 4:3 na tela toda (já desenhado em 1920×1080), `no` usa 1440×1080 centrado, com a cor da borda estendida para os lados
 - **Navegação como na BIOS**: qualquer um dos quatro botões de ação confirma, sem dar a volta na lista; sair do launcher só pelo teclado (Esc)
 
 ### 2026-10-11

@@ -119,9 +119,9 @@ disc_check_seconds = 0
 
 The BIOS then takes another ~2.6s to generate its menu banners before the cut.
 
-**Picture shape.** `stretch = yes` in the same section fills a widescreen TV
-with the 4:3 picture, intro and menu, like the console did; `no` keeps 4:3 and
-extends the background to the sides. Both are drawn at the screen resolution.
+**Picture shape.** `stretch_intro` and `stretch_menu`, in the same section: `yes`
+fills a widescreen TV with the 4:3 picture, like the console did; `no` keeps 4:3
+and extends the background to the sides. Both are drawn at the screen resolution.
 
 ## The Menu
 

@@ -38,12 +38,13 @@ def load_disc_check(ini_path: str) -> float:
         return DEFAULT_DISC_CHECK
 
 
-def load_stretch(ini_path: str) -> bool:
-    """[bios] stretch: fill a widescreen TV instead of keeping 4:3."""
+def load_stretch(ini_path: str, screen: str) -> bool:
+    """[bios] stretch_intro / stretch_menu: fill a widescreen TV instead of keeping 4:3."""
+    option = f"stretch_{screen}"
     parser = configparser.ConfigParser()
     parser.read(ini_path)
     try:
-        return parser.getboolean("bios", "stretch", fallback=False)
+        return parser.getboolean("bios", option, fallback=False)
     except ValueError:
-        log.warning("stretch inválido — mantendo a imagem em 4:3")
+        log.warning("%s inválido — mantendo a imagem em 4:3", option)
         return False

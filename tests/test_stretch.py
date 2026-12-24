@@ -20,16 +20,24 @@ def screen(monkeypatch):
 
 
 @pytest.mark.parametrize("text, expected", [
-    ("[bios]\nstretch = yes\n", True),
-    ("[bios]\nstretch = no\n", False),
-    ("[bios]\nstretch = talvez\n", False),
+    ("[bios]\nstretch_intro = yes\n", True),
+    ("[bios]\nstretch_intro = no\n", False),
+    ("[bios]\nstretch_intro = talvez\n", False),
     ("[apps]\nStats = x\n", False),
 ])
 def test_stretch_comes_from_the_ini(tmp_path, text, expected):
     ini = tmp_path / "apps.ini"
     ini.write_text(text)
 
-    assert load_stretch(str(ini)) is expected
+    assert load_stretch(str(ini), "intro") is expected
+
+
+def test_each_screen_has_its_own_stretch(tmp_path):
+    ini = tmp_path / "apps.ini"
+    ini.write_text("[bios]\nstretch_intro = yes\nstretch_menu = no\n")
+
+    assert load_stretch(str(ini), "intro") is True
+    assert load_stretch(str(ini), "menu") is False
 
 
 def test_intro_picture_fills_the_screen_only_when_stretched():
