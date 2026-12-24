@@ -2,9 +2,8 @@
 # Records the Sony intro of a PS1 BIOS into assets/bios_intro.trace.
 # usage: tools/make_bios_intro.sh <bios.bin>
 #
-# With REALESRGAN pointing to a realesrgan-ncnn-vulkan binary (its models/
-# folder next to it), the logo textures are also upscaled into
-# assets/bios_textures/ (HD replacements; JINC2 filtering is used without them).
+# The lettering of the logo is redrawn as vectors into assets/bios_textures/
+# (tools/vector_logo.py).
 #
 # The wait for the drive isn't recorded: disc_check_seconds in apps.ini sets it
 # when the intro plays, and the jingle is synthesized from the trace then.
@@ -21,9 +20,4 @@ env -u CD_SPINUP "$root/tools/psxtrace/psxtrace" "$bios" "$root/assets/bios_intr
     2> >(grep -v '^\[post' >&2)
 echo "intro salva em $root/assets/bios_intro.trace"
 
-if [ -n "${REALESRGAN:-}" ]; then
-    rm -rf "$root/assets/bios_textures"
-    (cd "$root" && "$python" -m src.psx.textures assets/bios_intro.trace assets/bios_textures "$REALESRGAN" \
-        2> >(grep -v '^\[' >&2))
-    echo "texturas HD salvas em $root/assets/bios_textures"
-fi
+(cd "$root" && "$python" tools/vector_logo.py assets/bios_intro.trace assets/bios_textures)
