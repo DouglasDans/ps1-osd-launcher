@@ -59,5 +59,6 @@ def restore_tty() -> None:
     try:
         with open("/dev/tty1", "wb") as tty:
             fcntl.ioctl(tty, _KDSETMODE, _KD_TEXT)
+            tty.write(b"\033[?25h")  # the cursor that hide_tty took away
     except OSError:
         pass
