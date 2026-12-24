@@ -8,8 +8,9 @@ They are drawn by the graphics card (src.psx.gpurender) when SDL can open a
 renderer on the display, or on the CPU (src.psx.hires) otherwise. The jingle
 is synthesized from the same trace while it plays (src.psx.live_audio).
 
-The Sony screen holds while the BIOS waits for the drive: disc_check is how
-long the (empty) drive takes to answer. The BIOS then needs ~2.6s more to
+The Sony screen holds while the BIOS waits for the drive. Here the wait stands
+for the system's own boot: the drive answers "no disc" once ready() says so,
+and never before disc_check seconds. The BIOS then needs ~2.6s more to
 generate its menu banners and cuts to the menu; the trace ends at that cut,
 with the end of the jingle still sounding. The caller stops the audio with
 stop_audio(). The display is left as a plain surface again
@@ -22,6 +23,7 @@ which is extended to the sides of a wider screen.
 import logging
 import os
 import time
+from collections.abc import Callable
 
 import pygame
 from pygame._sdl2 import video
@@ -38,6 +40,8 @@ log = logging.getLogger("ps1.bios_intro")
 # the Sony screen is 640x480 (interlaced on the console)
 _NATIVE_W, _NATIVE_H = 640, 480
 
+_READY_POLL = 0.5  # seconds between calls to ready()
+
 _live: LiveAudio | None = None
 
 
@@ -51,13 +55,15 @@ def picture_size(screen_size: tuple[int, int]) -> tuple[int, int]:
 def play(screen: pygame.Surface, trace_path: str, audio_path: str | None = None,
          resolution: tuple[int, int] | None = None, texture_filter: str = "jinc2",
          background: str | None = None, background_seconds: float = 0.0,
-         textures_dir: str | None = None, use_gpu: bool = True, disc_check: float = 0.0) -> bool:
+         textures_dir: str | None = None, use_gpu: bool = True, disc_check: float = 0.0,
+         ready: Callable[[], bool] | None = None, max_wait: float = 60.0) -> bool:
     """Plays the intro up to the cut to the BIOS menu, then shows background
     for background_seconds. Returns False when the trace isn't available, so
     the caller can fall back to something else.
 
     audio_path is a recording to play instead of synthesizing the jingle.
-    disc_check is how many seconds the drive takes to answer "no disc".
+    disc_check is how many seconds the drive takes to answer "no disc", at
+    least: it also waits for ready(), up to max_wait seconds.
     textures_dir holds HD texture replacements (src.psx.textures).
     resolution is the internal rendering resolution of the CPU renderer
     (default: the picture's); a lower one is scaled up to the screen."""
@@ -65,7 +71,7 @@ def play(screen: pygame.Surface, trace_path: str, audio_path: str | None = None,
         log.warning("Trace da intro não encontrado: %s", trace_path)
         return False
     try:
-        trace = replay.with_disc_check(load(trace_path), disc_check)
+        trace = load(trace_path)
     except (OSError, ValueError):
         log.exception("Trace da intro inválido: %s", trace_path)
         return False
@@ -73,7 +79,7 @@ def play(screen: pygame.Surface, trace_path: str, audio_path: str | None = None,
     global _live
     stop_audio()
     if audio_path is None:  # starts synthesizing while the textures load
-        _live = LiveAudio(trace_path, trace, disc_check)
+        _live = LiveAudio(trace_path, trace, max_wait=max(max_wait, disc_check))
     size, flags = screen.get_size(), display_flags(screen)
     hd = textures.load(textures_dir) if textures_dir else {}
     renderer = open_renderer(screen) if use_gpu else None
@@ -97,8 +103,9 @@ def play(screen: pygame.Surface, trace_path: str, audio_path: str | None = None,
         if sound:
             sound.play()
 
+    wait = _DiscWait(disc_check, ready, max(max_wait, disc_check))
     if renderer is not None:
-        _run(trace, gpu, gpu.show)
+        _run(trace, gpu, gpu.show, wait)
         image = _load_background(background, size) if background else None
         if image is not None:
             bg = video.Texture.from_surface(renderer, image)
@@ -112,7 +119,7 @@ def play(screen: pygame.Surface, trace_path: str, audio_path: str | None = None,
             screen.blit(image, (0, 0))
             pygame.display.flip()
     else:
-        _run(trace, gpu, lambda frame: _blit(screen, frame))
+        _run(trace, gpu, lambda frame: _blit(screen, frame), wait)
         image = _load_background(background, size) if background else None
         if image is not None:
             screen.blit(image, (0, 0))
@@ -170,11 +177,34 @@ def _blit(screen: pygame.Surface, image) -> None:
     pygame.display.flip()
 
 
-def _run(trace, gpu, show) -> None:
+class _DiscWait:
+    """Decides when the drive answers."""
+
+    def __init__(self, at_least: float, ready: Callable[[], bool] | None, at_most: float) -> None:
+        self._at_least, self._at_most = at_least, at_most
+        self._ready = ready
+        self._next_poll = 0.0
+
+    def over(self, waited: float) -> bool:
+        if waited < self._at_least:
+            return False
+        if self._ready is None:
+            return True
+        if waited >= self._at_most:
+            log.warning("Sistema não ficou pronto em %.0fs — seguindo para o menu", self._at_most)
+            return True
+        if waited < self._next_poll:
+            return False
+        self._next_poll = waited + _READY_POLL
+        return self._ready()
+
+
+def _run(trace, gpu, show, wait: _DiscWait) -> None:
     """Replays the fields against the wall clock; show(frame) puts a changed
-    picture on screen."""
+    picture on screen. The clock of the recording stops during the disc wait."""
     rate = replay.field_rate(trace)
     total = len(trace.fields)
+    hold_at = replay.disc_check_field(trace)  # None once the drive has answered
     behind = [0]  # fields before this one won't be shown: draw only the latest
     frames = replay.video(trace, gpu=gpu, skip=lambda i: i < behind[0])
 
@@ -184,6 +214,18 @@ def _run(trace, gpu, show) -> None:
     while True:
         pygame.event.get()
         elapsed = time.perf_counter() - t0
+
+        if hold_at is not None and elapsed * rate >= hold_at:
+            waited = elapsed - hold_at / rate
+            if shown == hold_at - 1 and wait.over(waited):
+                waited = time.perf_counter() - t0 - hold_at / rate  # ready() may take a while
+                if _live is not None:
+                    _live.release(waited)
+                t0 += waited
+                hold_at = None
+                log.info("Espera do disco: %.1fs", waited)
+                continue
+            elapsed = (hold_at - 0.5) / rate
 
         target = min(int(elapsed * rate), total - 1)
         behind[0] = target
@@ -202,4 +244,4 @@ def _run(trace, gpu, show) -> None:
             log.info("Intro: %d quadros desenhados, pior atraso %.0f ms", flips, worst_late * 1000)
             return
         next_field = t0 + (shown + 1) / rate
-        time.sleep(max(0.0, min(next_field - time.perf_counter(), 0.01)))
+        time.sleep(max(0.0, min(next_field - time.perf_counter(), 0.01)) or (0.01 if hold_at == shown + 1 else 0.0))

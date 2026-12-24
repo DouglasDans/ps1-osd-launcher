@@ -8,7 +8,7 @@ import pygame
 from src import bios_intro, controller, logger
 from src import menu
 from src.config import load_apps, load_disc_check
-from src.intro import hide_tty, restore_tty, wait_system_ready
+from src.intro import BOOT_TIMEOUT, hide_tty, restore_tty, system_ready, wait_system_ready
 
 log = logging.getLogger("ps1.launcher")
 
@@ -64,12 +64,12 @@ def main() -> None:
     pygame.mouse.set_visible(False)
 
     scene = menu.make_scene(screen.get_size(), apps)
-    bios_intro.play(screen, BIOS_TRACE, resolution=BIOS_INTRO_RESOLUTION, textures_dir=BIOS_TEXTURES,
-                    disc_check=load_disc_check(APPS_INI))
+    # a "leitura do disco" dura até o sistema terminar de subir
+    if not bios_intro.play(screen, BIOS_TRACE, resolution=BIOS_INTRO_RESOLUTION, textures_dir=BIOS_TEXTURES,
+                           disc_check=load_disc_check(APPS_INI), ready=system_ready, max_wait=BOOT_TIMEOUT):
+        wait_system_ready()
     cut = time.perf_counter()
     screen = pygame.display.get_surface()  # a intro reabre a tela (renderer de GPU)
-    menu.show_background(screen, scene)
-    wait_system_ready()
     menu.hold_background(screen, scene, since=cut)
     bios_intro.stop_audio()  # a BIOS também corta o fim do jingle quando o menu aparece
 

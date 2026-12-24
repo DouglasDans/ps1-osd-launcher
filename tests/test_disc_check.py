@@ -2,7 +2,8 @@ import numpy as np
 import pytest
 
 from src.config import DEFAULT_DISC_CHECK, load_disc_check
-from src.psx.replay import DISC_CHECK_TIMEOUT, audio, with_disc_check
+from src.psx.replay import DISC_CHECK_TIMEOUT, audio, disc_check_field, held_audio_chunks, with_disc_check
+from src.psx.spu import CYCLES_PER_SAMPLE
 from src.psx.trace import CPU_HZ, MAGIC, Field, RegWrite, Trace, load, parse
 
 FIELD = 565_000
@@ -78,3 +79,26 @@ def test_audio_still_covers_the_longer_boot():
     short, long = _trace(), with_disc_check(_trace(), 1.0)
 
     assert len(audio(long, 0)) - len(audio(short, 0)) == pytest.approx(44100, abs=800)
+
+
+def _held_audio(known_after: int, chunk: int = 2000) -> np.ndarray:
+    """The jingle with a wait of 4 chunks that is only known after some have been rendered."""
+    calls = []
+
+    def held(pos):
+        calls.append(pos)
+        return None if len(calls) <= known_after else 4 * chunk
+
+    return np.concatenate(list(held_audio_chunks(load(TRACE), held, chunk, tail_seconds=0.2)))
+
+
+def test_open_ended_wait_sounds_the_same_no_matter_when_its_end_is_known():
+    trace = load(TRACE)
+    known, late = _held_audio(0), _held_audio(7)
+
+    expected = trace.fields[-1].end_cycle // CYCLES_PER_SAMPLE + 4 * 2000 + int(0.2 * 44100)
+    assert len(known) == len(late) == expected
+    # up to where the synthesizer got ahead, bit by bit; later, the same sound
+    ahead = trace.fields[disc_check_field(trace) - 1].end_cycle // CYCLES_PER_SAMPLE + 4 * 2000
+    assert np.array_equal(known[:ahead], late[:ahead])
+    assert np.abs(known.astype(int) - late).max() <= 2

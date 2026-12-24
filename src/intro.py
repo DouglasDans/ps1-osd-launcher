@@ -8,40 +8,36 @@ import pygame
 
 log = logging.getLogger("ps1.intro")
 
+# O boot do Pi termina ~38s depois de a BIOS perguntar pelo disco.
+BOOT_TIMEOUT = 60.0
 
-def wait_system_ready(timeout: float = 30.0) -> None:
-    """Segura no frame atual até o boot do sistema concluir (só no Pi).
 
-    O launcher sobe cedo no boot; aqui esperamos o systemd sair de
-    "starting" antes de liberar o menu. Qualquer outro estado (running,
-    degraded, erro) libera — o menu nunca pode ficar refém de um unit
-    quebrado ou de rede lenta.
+def system_ready() -> bool:
+    """O boot do sistema terminou? (fora do Pi, sempre)
+
+    O launcher sobe cedo no boot, e a tela da Sony segura até o systemd sair
+    de "starting" — é a nossa espera do disco. Qualquer outro estado (running,
+    degraded, erro) libera: o menu nunca pode ficar refém de um unit quebrado.
     """
     if not os.path.exists("/dev/fb0"):
-        return
+        return True
+    try:
+        result = subprocess.run(["systemctl", "is-system-running"], capture_output=True, text=True, timeout=5)
+        state = result.stdout.strip() or "unknown"
+    except (OSError, subprocess.TimeoutExpired):
+        state = "unknown"
+    if state == "starting":
+        return False
+    log.info("Sistema pronto: estado=%s", state)
+    return True
 
-    t0 = time.monotonic()
-    state = "unknown"
-    while time.monotonic() - t0 < timeout:
-        try:
-            result = subprocess.run(
-                ["systemctl", "is-system-running"],
-                capture_output=True, text=True, timeout=5,
-            )
-            state = result.stdout.strip() or "unknown"
-        except (OSError, subprocess.TimeoutExpired):
-            state = "unknown"
 
-        if state != "starting":
-            break
-
+def wait_system_ready(timeout: float = BOOT_TIMEOUT) -> None:
+    """Segura no quadro atual até o boot terminar, para quando não há intro."""
+    end = time.monotonic() + timeout
+    while not system_ready() and time.monotonic() < end:
         pygame.event.get()
         time.sleep(0.5)
-
-    log.info(
-        "Sistema pronto: estado=%s, aguardado=%.1fs",
-        state, time.monotonic() - t0,
-    )
 
 
 _KDSETMODE = 0x4B3A

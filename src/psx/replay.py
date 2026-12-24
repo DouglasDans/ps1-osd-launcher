@@ -29,17 +29,25 @@ def field_rate(trace: Trace) -> float:
 DISC_CHECK_TIMEOUT = 12.0
 
 
+def disc_check_field(trace: Trace) -> int | None:
+    """Index of the first field after the BIOS asks the drive for a disc: the
+    boot can be held before it for as long as needed."""
+    if trace.disc_check is None or len(trace.fields) < 2:
+        return None
+    return next((i + 1 for i, f in enumerate(trace.fields) if f.end_cycle >= trace.disc_check), None)
+
+
 def with_disc_check(trace: Trace, seconds: float) -> Trace:
     """The same boot with a drive that takes `seconds` to report that there is
     no disc: nothing is drawn or keyed meanwhile (the Sony screen stays up and
     the jingle keeps ringing), and all that follows happens later."""
     seconds = min(max(seconds, 0.0), DISC_CHECK_TIMEOUT)
-    ends = [f.end_cycle for f in trace.fields]
-    if trace.disc_check is None or len(ends) < 2:
+    at = disc_check_field(trace)
+    if at is None:
         return trace
+    ends = [f.end_cycle for f in trace.fields]
     period = (ends[-1] - ends[0]) / (len(ends) - 1)
     extra = round(seconds * CPU_HZ / period)
-    at = next((i + 1 for i, end in enumerate(ends) if end >= trace.disc_check), len(ends))
     held_from, delay = ends[at - 1], round(extra * period)
     return Trace(
         fields=trace.fields[:at]
@@ -99,15 +107,16 @@ def video(trace: Trace, gpu: GPU | None = None,
 
 
 def audio_chunks(trace: Trace, chunk: int = 4096, tail_seconds: float = 3.0,
-                 spu: SPU | None = None) -> Iterator[np.ndarray]:
+                 spu: SPU | None = None, first: int = 0) -> Iterator[np.ndarray]:
     """Renders the jingle progressively (int16 stereo at 44.1kHz from power-on),
-    applying each recorded SPU write at the sample where it happened."""
+    applying each recorded SPU write at the sample where it happened. `first`
+    skips to a later sample (writes before it are applied there)."""
     spu = spu or SPU()
     end_cycle = trace.fields[-1].end_cycle if trace.fields else 0
     total = end_cycle // CYCLES_PER_SAMPLE + int(tail_seconds * SAMPLE_RATE)
     events = trace.spu
     e = 0
-    for start in range(0, total, chunk):
+    for start in range(first, total, chunk):
         stop = min(start + chunk, total)
         parts = []
         pos = start
@@ -125,6 +134,36 @@ def audio_chunks(trace: Trace, chunk: int = 4096, tail_seconds: float = 3.0,
         if stop > pos:
             parts.append(spu.render(stop - pos))
         yield np.concatenate(parts) if len(parts) > 1 else parts[0]
+
+
+def held_audio_chunks(trace: Trace, held: Callable[[int], int | None], chunk: int = 4096,
+                      tail_seconds: float = 3.0) -> Iterator[np.ndarray]:
+    """audio_chunks for a drive that answers at a moment nobody knows yet.
+
+    held(pos) is called before each chunk rendered during the wait, with the
+    samples made so far; it returns None while the drive hasn't answered, then
+    how many samples the wait lasted. It may block to keep the synthesis from
+    running too far ahead. Being ahead when the answer comes is harmless: the
+    shell takes 2.6s more to touch the sound chip."""
+    at = disc_check_field(trace)
+    if at is None:
+        yield from audio_chunks(trace, chunk, tail_seconds)
+        return
+    spu = SPU()
+    held_from = trace.fields[at - 1].end_cycle
+    start = held_from // CYCLES_PER_SAMPLE
+    before = Trace(trace.fields[:at], [e for e in trace.spu if e.cycle <= held_from])
+    after = Trace(trace.fields, [e for e in trace.spu if e.cycle > held_from])
+    yield from audio_chunks(before, chunk, 0, spu)
+    waited = 0
+    while (wait := held(start + waited)) is None:
+        yield spu.render(chunk)
+        waited += chunk
+    while waited < wait:
+        n = min(chunk, wait - waited)
+        yield spu.render(n)
+        waited += n
+    yield from audio_chunks(after, chunk, tail_seconds, spu, first=start + waited - wait)
 
 
 def audio(trace: Trace, tail_seconds: float = 3.0, spu: SPU | None = None) -> np.ndarray:
