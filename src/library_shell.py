@@ -27,6 +27,7 @@ _LEFT, _TOP, _RIGHT = 211, 222, 211 + COLUMNS * CELL
 _COVER, _COVER_SELECTED = 168, 204
 _TAB_Y, _TAB_SPACING, _TAB_SIZE = 125, 558, (400, 118)
 _FIRST_TAB_X = _LEFT + 191
+_TAB_OPACITY = 0.4  # of the systems that aren't selected
 _BAR = (_LEFT, 918, _RIGHT - _LEFT, 76)
 _BAR_COLOR = (57, 57, 140)
 _PEG, _BAR_PEG = 16, 32  # spheres at the corners of the blocks and of the bar
@@ -201,11 +202,12 @@ class LibraryScene:
             display.image(image, (cx + round(dx * self._k[0]), cy + round(dy * self._k[1])))
 
     def _draw_tabs(self, display: Display, systems: list[System], system: int, shift: float) -> None:
-        """The selected system is always in the middle; the others slide past it."""
+        """The selected system is always in the middle; the others, dimmer, slide past it."""
         first = system - TABS // 2
         for i in range(max(first - 1, 0), min(first + TABS + 1, len(systems))):
             place = i - first + shift
-            opacity = round(255 * (1 - max(-place, place - (TABS - 1), 0)))
+            opacity = 1 - (1 - _TAB_OPACITY) * min(abs(place - TABS // 2), 1)
+            opacity = round(255 * opacity * (1 - max(-place, place - (TABS - 1), 0)))
             if opacity <= 0:
                 continue
             x, name = _FIRST_TAB_X + place * _TAB_SPACING, systems[i].name

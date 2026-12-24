@@ -198,6 +198,21 @@ def test_selected_system_is_always_in_the_middle(display, scene, monkeypatch):
         assert dict(names)["ABCDE"[selected]] == 960
 
 
+def test_only_the_selected_system_is_bright(display, scene, monkeypatch):
+    light = {}
+    monkeypatch.setattr(scene, "_banner", lambda name: name)
+    monkeypatch.setattr(scene, "_text", lambda *a: "text")
+    monkeypatch.setattr(scene, "_center", lambda d, image, x, y, opacity=255: light.update({image: opacity}))
+    systems = [_system(name, 1) for name in "ABC"]
+
+    scene._draw_tabs(display, systems, 1, 0)
+    assert light["B"] == 255
+    assert light["A"] == light["C"] < 128
+
+    scene._draw_tabs(display, systems, 1, 0.5)  # halfway from A to B
+    assert light["A"] == light["B"]
+
+
 def test_psp_game_shows_its_icon_or_else_the_cover(scene, tmp_path, monkeypatch):
     (tmp_path / "game.iso").write_bytes(b"disc")
     with_cover = _cover_game(tmp_path, (200, 30, 30))
