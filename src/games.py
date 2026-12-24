@@ -18,17 +18,27 @@ log = logging.getLogger("ps1.games")
 
 _RETROARCH = "retroarch"  # the section with RetroArch's folders and command
 _TAGS = re.compile(r"\s*[(\[][^)\]]*[)\]]")
+# what tells the discs of a game apart: (Disc 1), (CD 2), (Arcade Mode), (Bonus Disc)
+_DISC = re.compile(r"[(\[]((?:disc|disk|cd)\s*(?:\d+|[a-d])\b[^)\]]*|[^)\]]*\b(?:disc|disk|mode))[)\]]", re.I)
 _SERIAL = re.compile(rb"[A-Z]{4}-\d{5}")
 _SERIAL_REACH = 64  # bytes after a path where DuckStation's cache has the serial
 
 
 @dataclass(frozen=True)
+class Disc:
+    label: str
+    path: str
+    command: str
+
+
+@dataclass(frozen=True)
 class Game:
     title: str
-    path: str
+    path: str  # the first disc's, like the command, if there are several
     command: str
     cover: str | None = None
     has_icon: bool = False  # a PSP game, with the XMB's icon inside its file
+    discs: tuple[Disc, ...] = ()  # only when there is more than one to choose from
 
 
 @dataclass(frozen=True)
@@ -115,7 +125,36 @@ def _games(section, retroarch) -> list[Game]:
             continue
         opened = command.replace("{core}", shlex.quote(core)).replace("{rom}", shlex.quote(path))
         games.append((name, Game(clean_title(name), path, opened, covers.find(name, path), has_icon)))
-    return sorted(_tell_apart(games), key=lambda game: game.title.casefold())
+    return sorted(_tell_apart(_group_discs(games)), key=lambda game: game.title.casefold())
+
+
+def _group_discs(games: list[tuple[str, Game]]) -> list[tuple[str, Game]]:
+    """One game for all its discs: the files with the same name up to the disc's tag."""
+    sets: dict[str, list[tuple[str, Game]]] = {}
+    for name, game in games:
+        tag = _DISC.search(name)
+        key = name[:tag.start()].strip().casefold() if tag else game.path
+        sets.setdefault(key, []).append((name, game))
+
+    result = []
+    for files in sets.values():
+        if len(files) == 1:
+            result += files
+            continue
+        tags = [_DISC.search(name) for name, _ in files]
+        count = Counter(tag[1].casefold() for tag in tags)
+        discs = []
+        for tag, (name, game) in zip(tags, files):
+            label = tag[1].strip()
+            if count[tag[1].casefold()] > 1:  # two versions of one disc
+                label = " ".join([label, *(t.strip(" ()[]") for t in _TAGS.findall(name[tag.end():]))])
+            discs.append((Disc(label, game.path, game.command), game))
+        discs.sort(key=lambda d: re.sub(r"\d+", lambda n: n[0].zfill(3), d[0].label.casefold()))
+        name = files[0][0][:tags[0].start()].strip()
+        cover = next((game.cover for _, game in discs if game.cover), None)
+        result.append((name, replace(discs[0][1], title=clean_title(name), cover=cover,
+                                     discs=tuple(disc for disc, _ in discs))))
+    return result
 
 
 def _tell_apart(games: list[tuple[str, Game]]) -> list[Game]:

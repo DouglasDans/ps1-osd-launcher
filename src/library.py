@@ -3,7 +3,8 @@
 The BIOS has its memory card screen for this; the way it behaves is the menu's
 (src.menu): the cursor moves at once, no wrapping around, and what is chosen
 fades to black before it opens. Covers show up one by one, like the saves do
-while the shell reads a card.
+while the shell reads a card. A game with more than one disc asks which one in a
+window over the rest.
 """
 
 import logging
@@ -13,7 +14,7 @@ import pygame
 from src import controller
 from src.controller import Action
 from src.display import Display
-from src.games import Game, System
+from src.games import Disc, Game, System
 from src.library_shell import COLUMNS, ROWS, LibraryScene
 
 log = logging.getLogger("ps1.library")
@@ -21,6 +22,7 @@ log = logging.getLogger("ps1.library")
 FIELDS_PER_SECOND = 60
 FADE_FIELDS = 30
 SLIDE_FIELDS = 7
+WINDOW_FIELDS = 8
 
 
 class LibraryState:
@@ -30,6 +32,10 @@ class LibraryState:
         self.systems: list[System] = []
         self.system = 0
         self.fade: int | None = None  # fields left for the chosen game to go dark
+        self.picking = False  # the window with the game's discs is open
+        self.disc = 0
+        self._window = 0  # fields of the window's opening
+        self._last_discs: dict[str, str] = {}  # disc last opened of each game
         self._places: dict[str, int] = {}  # game selected in each system
         self._first_rows: dict[str, int] = {}
         self._tab_slide = self._row_slide = 0  # signed fields left
@@ -45,6 +51,7 @@ class LibraryState:
             if game.path == path:
                 self._places[self.current.name] = i
         self.fade, self._tab_slide, self._row_slide = None, 0, 0
+        self.picking, self._window = False, 0
         if systems:
             self._scroll_rows()
             self._row_slide = 0
@@ -65,9 +72,19 @@ class LibraryState:
     def game(self) -> Game:
         return self.current.games[self.selected]
 
+    @property
+    def chosen(self) -> Game | Disc:
+        """What opens: the game, or the disc picked in the window."""
+        return self.game.discs[self.disc] if self.picking else self.game
+
     def move(self, step: int) -> None:
-        """To another game: 1 or -1 along the row, COLUMNS or -COLUMNS to another row."""
+        """To another game: 1 or -1 along the row, COLUMNS or -COLUMNS to another row.
+        In the window, up and down go through the discs."""
         if self.fade is not None:
+            return
+        if self.picking:
+            if abs(step) == COLUMNS:
+                self.disc = min(max(self.disc + step // COLUMNS, 0), len(self.game.discs) - 1)
             return
         last = len(self.current.games) - 1
         target = self.selected + step
@@ -78,7 +95,7 @@ class LibraryState:
             self._scroll_rows()
 
     def change_system(self, step: int) -> None:
-        if self.fade is None and 0 <= self.system + step < len(self.systems):
+        if self.fade is None and not self.picking and 0 <= self.system + step < len(self.systems):
             self.system += step
             self._row_slide = 0
             self._tab_slide = step * SLIDE_FIELDS
@@ -91,8 +108,25 @@ class LibraryState:
         self._first_rows[self.current.name] = first
 
     def confirm(self) -> None:
+        """Opens the game, asking for the disc first if there are several."""
+        if self.fade is not None:
+            return
+        if self.game.discs and not self.picking:
+            last = self._last_discs.get(self.game.path)
+            self.disc = next((i for i, disc in enumerate(self.game.discs) if disc.path == last), 0)
+            self.picking = True
+            return
+        if self.picking:
+            self._last_discs[self.game.path] = self.chosen.path
+        self.fade = FADE_FIELDS
+
+    def back(self) -> bool:
+        """Closes the window; False if there was nothing to close here."""
+        if self.fade is None and not self.picking:
+            return False
         if self.fade is None:
-            self.fade = FADE_FIELDS
+            self.picking = False
+        return True
 
     @property
     def faded(self) -> bool:
@@ -101,6 +135,7 @@ class LibraryState:
     def tick(self) -> None:
         if self.fade:
             self.fade -= 1
+        self._window = min(max(self._window + (1 if self.picking else -1), 0), WINDOW_FIELDS)
         self._tab_slide -= (self._tab_slide > 0) - (self._tab_slide < 0)
         self._row_slide -= (self._row_slide > 0) - (self._row_slide < 0)
 
@@ -108,6 +143,7 @@ class LibraryState:
         """Arguments for LibraryScene.draw."""
         return dict(system=self.system, selected=self.selected, first_row=self.first_row,
                     tab_shift=self._tab_slide / SLIDE_FIELDS, row_shift=self._row_slide / SLIDE_FIELDS,
+                    window=self._window / WINDOW_FIELDS, disc=self.disc,
                     level=255 if self.fade is None else 255 * self.fade // FADE_FIELDS)
 
 
@@ -115,8 +151,8 @@ _MOVES = {Action.LEFT: -1, Action.RIGHT: 1, Action.UP: -COLUMNS, Action.DOWN: CO
 _TABS = {Action.PREVIOUS: -1, Action.NEXT: 1}
 
 
-def choose(display: Display, scene: LibraryScene, state: LibraryState) -> Game | None:
-    """Runs the screen until a game is chosen; None goes back to the menu."""
+def choose(display: Display, scene: LibraryScene, state: LibraryState) -> Game | Disc | None:
+    """Runs the screen until a game, or one of its discs, is chosen; None goes back to the menu."""
     clock = pygame.time.Clock()
     shown = None
     while True:
@@ -125,17 +161,19 @@ def choose(display: Display, scene: LibraryScene, state: LibraryState) -> Game |
             if action is Action.QUIT:
                 pygame.event.post(pygame.event.Event(pygame.QUIT))  # for the menu too
                 return None
-            if action is Action.BACK and state.fade is None:
+            if action is Action.BACK and not state.back():
                 return None
             if action in _MOVES:
                 state.move(_MOVES[action])
             elif action in _TABS:
                 state.change_system(_TABS[action])
             elif action is Action.CONFIRM and state.fade is None:
-                log.info("Jogo escolhido: %s (%s)", state.game.title, state.current.name)
                 state.confirm()
+                if state.fade is not None:
+                    disc = f", {state.chosen.label}" if state.picking else ""
+                    log.info("Jogo escolhido: %s%s (%s)", state.game.title, disc, state.current.name)
         if state.faded:
-            return state.game
+            return state.chosen
 
         waiting = _next_cover(scene, state)
         if waiting is not None:

@@ -159,6 +159,10 @@ options. The library is read again every time it opens:
 - a new system or emulator is a new section with its `folder`, `extensions` and
   `command`.
 
+The discs of a game are one item, which asks for the disc in a window: files with
+the same name up to a `(Disc 1)`, `(CD 2)` or `(Arcade Mode)` tag go together, in
+any system. The window starts on the disc opened last.
+
 Covers come from DuckStation and from RetroArch's thumbnails, reduced once and
 kept in `~/.cache/ps1-osd-laucher/covers`. PSP games show the icon they have on the
 XMB, read from the game itself (`src/psp.py`: .iso, .cso, .pbp and .chd). A game without one shows its name.

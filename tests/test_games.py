@@ -96,11 +96,11 @@ def test_game_without_a_core_is_left_out(library):
 
 
 def test_same_titles_are_told_apart(library):
-    for mode in ("Arcade", "Simulation"):
-        library.rom(f"Gran Turismo 2 (USA) ({mode} Mode).chd")
+    for region in ("Europe", "USA"):
+        library.rom(f"Gran Turismo 2 ({region}) (Rev 1).chd")
     system, = library.load(f"[PS]\nfolder = {library.root}/roms\nextensions = chd\ncommand = x {{rom}}\n")
 
-    assert [g.title for g in system.games] == ["Gran Turismo 2 Arcade Mode", "Gran Turismo 2 Simulation Mode"]
+    assert [g.title for g in system.games] == ["Gran Turismo 2 Europe", "Gran Turismo 2 USA"]
 
 
 def test_covers_by_name_even_with_other_tags(library):
@@ -156,3 +156,47 @@ def test_only_systems_that_ask_have_icons_in_their_games(library):
     disc, psp = library.load(f"[Disc]\n{entry}[PSP]\n{entry}icons = psp\n")
 
     assert (disc.games[0].has_icon, psp.games[0].has_icon) == (False, True)
+
+
+_PS = "[PS]\nfolder = {}/roms\nextensions = chd\ncommand = duck {{rom}}\nthumbnails = PS\n"
+
+
+def test_discs_of_a_game_become_one(library):
+    for name in ("FF VII (USA) (Disc 10).chd", "FF VII (USA) (Disc 2) (Rev 1).chd", "FF VII (USA) (Disc 1).chd",
+                 "GT 2 (USA) (Simulation Mode) (Rev 1).chd", "GT 2 (USA) (Arcade Mode) (Rev 1).chd",
+                 "Tomb Raider (USA).chd"):
+        library.rom(name)
+    cover = library.cover("PS", "GT 2 (USA) (Simulation Mode)")
+    system, = library.load(_PS.format(library.root))
+    ff, gt, tomb = system.games
+
+    assert [g.title for g in system.games] == ["FF VII", "GT 2", "Tomb Raider"]
+    assert [d.label for d in ff.discs] == ["Disc 1", "Disc 2", "Disc 10"]
+    assert [d.label for d in gt.discs] == ["Arcade Mode", "Simulation Mode"]
+    assert "Simulation" in gt.discs[1].command and "Simulation" in gt.discs[1].path
+    assert (gt.path, gt.command) == (gt.discs[0].path, gt.discs[0].command)
+    assert gt.cover == cover  # any disc's will do
+    assert tomb.discs == ()
+
+
+def test_a_disc_alone_is_a_plain_game(library):
+    library.rom("Shenmue (USA) (Disc 1).chd")
+    system, = library.load(_PS.format(library.root))
+
+    assert [(g.title, g.discs) for g in system.games] == [("Shenmue", ())]
+
+
+def test_discs_of_other_regions_are_another_game(library):
+    for name in ("MGS (USA) (Disc 1).chd", "MGS (USA) (Disc 2).chd", "MGS (Europe) (Disc 1).chd", "MGS (Europe) (Disc 2).chd"):
+        library.rom(name)
+    system, = library.load(_PS.format(library.root))
+
+    assert [(g.title, len(g.discs)) for g in system.games] == [("MGS Europe", 2), ("MGS USA", 2)]
+
+
+def test_versions_of_the_same_disc_keep_their_tags(library):
+    for name in ("RE 2 (USA) (Disc 1) (Leon).chd", "RE 2 (USA) (Disc 1) (Claire).chd"):
+        library.rom(name)
+    system, = library.load(_PS.format(library.root))
+
+    assert [d.label for d in system.games[0].discs] == ["Disc 1 Claire", "Disc 1 Leon"]

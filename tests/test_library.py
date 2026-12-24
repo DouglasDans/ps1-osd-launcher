@@ -4,8 +4,8 @@ import pytest
 from src import controller, library, library_shell, menu
 from src.controller import Action
 from src.display import Display
-from src.games import Game, System
-from src.library import FADE_FIELDS, LibraryState
+from src.games import Disc, Game, System
+from src.library import FADE_FIELDS, WINDOW_FIELDS, LibraryState
 from src.library_shell import COLUMNS, LibraryScene
 
 
@@ -96,6 +96,87 @@ def test_chosen_game_fades_before_it_opens(state):
     assert state.faded and state.view()["level"] == 0
 
 
+# ------------------------------------------------------------------- discs
+
+
+def _discs(name: str = "GT 2", count: int = 2) -> Game:
+    discs = tuple(Disc(f"Disc {i + 1}", f"/{name}/{i}", f"open {name} {i}") for i in range(count))
+    return Game(name, discs[0].path, discs[0].command, discs=discs)
+
+
+@pytest.fixture
+def with_discs():
+    state = LibraryState()
+    state.update([System("A", [_discs(), Game("One disc", "/one", "open one")], "A"), _system("B", 3)])
+    return state
+
+
+def test_game_with_discs_asks_for_one_first(with_discs):
+    with_discs.confirm()
+    assert with_discs.picking and with_discs.fade is None
+    with_discs.move(COLUMNS)
+    with_discs.confirm()
+
+    assert with_discs.fade == FADE_FIELDS
+    assert with_discs.chosen.command == "open GT 2 1"
+
+
+def test_game_with_one_disc_opens_at_once(with_discs):
+    with_discs.move(1)
+    with_discs.confirm()
+
+    assert not with_discs.picking
+    assert with_discs.fade == FADE_FIELDS
+    assert with_discs.chosen.command == "open one"
+
+
+def test_window_holds_the_rest_still(with_discs):
+    with_discs.confirm()
+    with_discs.move(-COLUMNS)
+    assert with_discs.disc == 0
+    for _ in range(3):
+        with_discs.move(COLUMNS)
+    assert with_discs.disc == 1
+    with_discs.move(1)
+    with_discs.change_system(1)
+    assert (with_discs.system, with_discs.selected, with_discs.disc) == (0, 0, 1)
+
+
+def test_back_closes_the_window_and_then_leaves(with_discs):
+    with_discs.confirm()
+    assert with_discs.back() and not with_discs.picking
+    assert not with_discs.back()
+
+
+def test_back_does_nothing_once_a_disc_is_opening(with_discs):
+    with_discs.confirm()
+    with_discs.confirm()
+    assert with_discs.back() and with_discs.picking
+
+
+def test_window_opens_and_closes_little_by_little(with_discs):
+    with_discs.confirm()
+    for _ in range(WINDOW_FIELDS):
+        assert with_discs.view()["window"] < 1
+        with_discs.tick()
+    assert with_discs.view()["window"] == 1
+    with_discs.back()
+    for _ in range(WINDOW_FIELDS):
+        with_discs.tick()
+    assert with_discs.view()["window"] == 0
+
+
+def test_window_starts_on_the_disc_opened_last(with_discs):
+    with_discs.confirm()
+    with_discs.move(COLUMNS)
+    with_discs.confirm()
+    with_discs.update(with_discs.systems)  # back from the game
+    assert (with_discs.picking, with_discs.view()["window"]) == (False, 0)
+    with_discs.confirm()
+
+    assert with_discs.disc == 1
+
+
 # ----------------------------------------------------------------- buttons
 
 
@@ -175,6 +256,28 @@ def test_library_opens_games_and_returns_to_itself(display, monkeypatch):
     assert shelf.open(display) is display
     assert opened == [("A", "open A 2")]
     assert screens == [0, 2]
+
+
+def test_picks_a_disc_with_the_buttons(display, scene, with_discs, monkeypatch):
+    now = iter(range(1000, 10**9, 1000))
+    monkeypatch.setattr(controller, "_last_ms", {})
+    monkeypatch.setattr(controller.pygame.time, "get_ticks", lambda: next(now))
+    pygame.event.clear()
+    for button in (0, 1, 0, 12, 0):  # open the window, close it, open it again, down, confirm
+        pygame.event.post(pygame.event.Event(pygame.CONTROLLERBUTTONDOWN, button=button))
+
+    assert library.choose(display, scene, with_discs) == with_discs.game.discs[1]
+
+
+@pytest.mark.parametrize("count", [2, 4, 12])
+def test_window_with_discs_fits_the_screen(display, scene, monkeypatch, count):
+    game, places = _discs(count=count), []
+    center = scene._center
+    monkeypatch.setattr(scene, "_center", lambda d, image, x, y, *a: (places.append((x, y)), center(d, image, x, y, *a)))
+    scene.load(game)
+    scene._draw_window(display, game, count - 1, 1.0, 255)
+
+    assert all(0 < x < 1920 and 0 < y < 1080 for x, y in places)
 
 
 def test_circle_leaves_the_library(display, scene, state, monkeypatch):

@@ -2,6 +2,7 @@
 
 The cards at the top are the systems, the blocks between the little spheres are
 the games, and the bar below has the name of the one selected, like the save's.
+The discs of a game are listed in a window made like the bar.
 It is laid out in pixels of a 1920x1080 screen, over the shell's background.
 """
 
@@ -30,6 +31,10 @@ _FIRST_TAB_X = _LEFT + 191
 _TAB_OPACITY = 0.4  # of the systems that aren't selected
 _BAR = (_LEFT, 918, _RIGHT - _LEFT, 76)
 _BAR_COLOR = (57, 57, 140)
+_WINDOW_W, _WINDOW_HEAD, _WINDOW_FOOT = 1080, 130, 50  # around the list of discs
+_DISC_H, _DISC_BANNER = 108, (640, 92)
+_DISCS_H = 700  # the most the list takes; more discs than fit get closer
+_SHADE = 170  # how dark the rest gets behind the window
 _PEG, _BAR_PEG = 16, 32  # spheres at the corners of the blocks and of the bar
 _CACHE = os.path.expanduser("~/.cache/ps1-osd-laucher/covers")
 
@@ -47,6 +52,8 @@ class LibraryScene:
         self._cache_dir = cache
         self._bar = pygame.Surface(self._size(_BAR[2], _BAR[3]))
         self._bar.fill(_BAR_COLOR)
+        self._shade = pygame.Surface(scene.size)
+        self._panels: dict[int, pygame.Surface] = {}  # by height
         self._pegs = {d: _to_surface(sphere(*self._size(d, d))) for d in (_PEG, _BAR_PEG)}
         self._up, self._down = (bios_shell.arrow((2.26 * self._u,) * 2, up) for up in (True, False))
         self._back, self._next = (pygame.transform.rotate(self._flat_arrow(), a) for a in (90, -90))
@@ -88,9 +95,9 @@ class LibraryScene:
             self._texts[key] = image.subsurface(box).copy() if box.w else image
         return self._texts[key]
 
-    def _banner(self, name: str) -> pygame.Surface:
+    def _banner(self, name: str, size: tuple[int, int] = _TAB_SIZE) -> pygame.Surface:
         if name not in self._banners:
-            self._banners[name] = _to_surface(generate(self._rand, *self._size(*_TAB_SIZE)))
+            self._banners[name] = _to_surface(generate(self._rand, *self._size(*size)))
         return self._banners[name]
 
     def loaded(self, game: Game) -> bool:
@@ -164,9 +171,11 @@ class LibraryScene:
     # ------------------------------------------------------------- drawing
 
     def draw(self, display: Display, systems: list[System], *, system: int, selected: int, first_row: int,
-             tab_shift: float = 0.0, row_shift: float = 0.0, level: int = 255) -> None:
+             tab_shift: float = 0.0, row_shift: float = 0.0, window: float = 0.0, disc: int = 0,
+             level: int = 255) -> None:
         """tab_shift and row_shift: how far the scroll still has to go, in tabs
-        and rows. level: brightness of the game that is being opened."""
+        and rows. window: how open the window with the discs is, and disc the one
+        selected there. level: brightness of the game that is being opened."""
         display.image(self.background, (0, 0))
         self._draw_tabs(display, systems, system, tab_shift)
 
@@ -195,11 +204,49 @@ class LibraryScene:
         display.image(title, (self._xy(x + 34, 0)[0], middle - title.get_height() // 2), 255, level)
         display.image(count, (self._xy(x + w - 34, 0)[0] - count.get_width(), middle - count.get_height() // 2))
 
-        if level == 255:
+        if window and games[selected].discs:
+            self._draw_window(display, games[selected], disc, window, level)
+        elif level == 255:
             column, row = selected % COLUMNS, selected // COLUMNS - first_row + row_shift
-            image, (dx, dy) = self._cursor
-            cx, cy = self._xy(_LEFT + (column + 0.5) * CELL, _TOP + (row + 0.5) * CELL + 40)
-            display.image(image, (cx + round(dx * self._k[0]), cy + round(dy * self._k[1])))
+            self._draw_cursor(display, _LEFT + (column + 0.5) * CELL, _TOP + (row + 0.5) * CELL + 40)
+
+    def _draw_cursor(self, display: Display, x: float, y: float, opacity: int = 255) -> None:
+        image, (dx, dy) = self._cursor
+        cx, cy = self._xy(x, y)
+        display.image(image, (cx + round(dx * self._k[0]), cy + round(dy * self._k[1])), opacity)
+
+    def _draw_window(self, display: Display, game: Game, disc: int, opening: float, level: int) -> None:
+        """The game's name and cover, and its discs to choose from."""
+        opacity = round(255 * opening)
+        display.image(self._shade, (0, 0), round(_SHADE * opening))
+
+        spacing = min(_DISC_H, _DISCS_H / len(game.discs))
+        listed = max(spacing * len(game.discs), _COVER_SELECTED + 20)  # at least the cover's
+        w, h = _WINDOW_W, _WINDOW_HEAD + listed + _WINDOW_FOOT
+        x, y = (1920 - w) / 2, (1080 - h) / 2
+        size = self._size(w, h)
+        if size[1] not in self._panels:
+            self._panels[size[1]] = pygame.Surface(size)
+            self._panels[size[1]].fill(_BAR_COLOR)
+        display.image(self._panels[size[1]], self._xy(x, y), opacity)
+        for px in (x, x + w):
+            for py in (y, y + h):
+                self._center(display, self._pegs[_BAR_PEG], px, py, opacity)
+
+        self._center(display, self._text(game.title, 1.0, w - 120), 960, y + _WINDOW_HEAD / 2 + 5, opacity, level)
+        middle = y + _WINDOW_HEAD + listed / 2
+        if self.loaded(game):
+            self._center(display, self._covers[game.path][1], x + 190, middle, opacity, level)
+        list_x = x + w - 60 - _DISC_BANNER[0] / 2
+        for i, each in enumerate(game.discs):
+            row_y = middle + (i - (len(game.discs) - 1) / 2) * spacing
+            light = opacity if i == disc else round(opacity * _TAB_OPACITY)
+            self._center(display, self._banner("(disc)", _DISC_BANNER), list_x, row_y, light, level)
+            text = self._text(each.label, 1.0 if i == disc else 0.85, _DISC_BANNER[0] - 60)
+            self._center(display, text, list_x, row_y, light, level)
+        if level == 255:
+            row_y = middle + (disc - (len(game.discs) - 1) / 2) * spacing
+            self._draw_cursor(display, list_x - _DISC_BANNER[0] / 2 - 15, row_y + 10, opacity)
 
     def _draw_tabs(self, display: Display, systems: list[System], system: int, shift: float) -> None:
         """The selected system is always in the middle; the others, dimmer, slide past it."""
