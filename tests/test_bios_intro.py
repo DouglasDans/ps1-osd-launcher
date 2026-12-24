@@ -7,6 +7,7 @@ import pygame
 import pytest
 
 from src import bios_intro
+from src.psx import textures
 from src.psx.trace import CPU_HZ, MAGIC, load
 
 FIELD = CPU_HZ // 60
@@ -146,13 +147,13 @@ def test_gpu_draws_the_intro_frames(screen, tmp_path, monkeypatch):
     assert seen and seen[-1] == [0xF8, 0, 0]
 
 
-def test_trademark_goes_after_entertainment():
-    trace = load(os.path.join(os.path.dirname(__file__), "..", "assets", "bios_intro.trace"))
+def test_logo_becomes_the_7001s():
+    root = os.path.join(os.path.dirname(__file__), "..", "assets")
+    trace, hd = load(os.path.join(root, "bios_intro.trace")), textures.load(os.path.join(root, "bios_textures"))
     before = [list(field.gpu) for field in trace.fields]
 
-    assert bios_intro.move_trademark(trace.fields) == 120  # every picture that shows it
-    changed = {(old[1], new[1]) for a, field in zip(before, trace.fields)
-               for old, new in zip(a, field.gpu) if old != new}
-    assert len(changed) == 4  # only its corners
-    assert all((new & 0xFFFF) - (old & 0xFFFF) == 109 and (new >> 16) - (old >> 16) == 69 for old, new in changed)
-    assert bios_intro.move_trademark(trace.fields) == 0
+    assert bios_intro.use_7001_logo(trace.fields, hd) == 3 * 120  # in every picture that shows it
+    changed = {(old, new) for a, field in zip(before, trace.fields) for old, new in zip(a, field.gpu) if old != new}
+    assert len(changed) == 3 * 4  # only its corners
+    assert len(hd) == 3 and all((t[..., :3] == (0, 41, 74)).all() for t in hd.values())
+    assert bios_intro.use_7001_logo(trace.fields, hd) == 0

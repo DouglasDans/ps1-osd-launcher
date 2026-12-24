@@ -232,7 +232,7 @@ journalctl -p err -b --no-pager
 - **Espera do disco = boot do Pi**: a tela da Sony segura até o systemd sair de "starting" (`intro.system_ready`, no máximo 60 s) e nunca menos que `[bios] disc_check_seconds` do `apps.ini` (0); depois são ~2,6 s da geração dos banners. Medido no Pi em 2026-12-24: launcher aos 9 s, sistema pronto aos 57 s
 - **Uma janela só** (`src/display.py`): intro e menu usam o mesmo renderer de GPU; a janela só fecha para abrir um app (libera o DRM)
 - **Logo em vetor** (`tools/vector_logo.py`): substitui o Real-ESRGAN, que entortava retas; o contorno é ajustado aos pixels da BIOS
-- **TM da tela da Sony**: a partitura é da 5501, mas o TM vai para depois de "ENTERTAINMENT", como na 7001 (`bios_intro.move_trademark`); o resto é o original
+- **Letras da tela da Sony = SCPH-7001**: a partitura é da 5501, mas SONY, COMPUTER ENTERTAINMENT e TM vão para o tamanho, a posição e a cor da 7001 (`bios_intro.use_7001_logo`); losango, animação e som são os originais da 5501
 - **Biblioteca de jogos** (`src/games.py`, `library.py`, `library_shell.py`): item `@games` do `apps.ini`, tela baseada na de Memory Card da BIOS. Sistemas em `games.ini` (pasta e/ou playlist do RetroArch), relidos a cada entrada; todo jogo abre por linha de comando e volta para a biblioteca. Discos do mesmo jogo (nome igual até a tag `(Disc N)`/`(... Mode)`) viram um item só, com janela para escolher o disco. Capas reduzidas em `~/.cache/ps1-osd-laucher/covers`
 - **Fonte**: a folha não tem apóstrofo e repete o 6 no lugar do 5; os dois são desenhados em `bios_shell.Lettering`
 - **DuckStation usa a `SCPHPSP.bin`** (só a tela preta do PlayStation, sem a da Sony): `PathNTSCU` do `settings.ini` no Pi

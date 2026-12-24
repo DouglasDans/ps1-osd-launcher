@@ -26,6 +26,7 @@ import os
 import time
 from collections.abc import Callable
 
+import numpy as np
 import pygame
 from pygame._sdl2 import video
 
@@ -41,11 +42,16 @@ log = logging.getLogger("ps1.bios_intro")
 # the Sony screen is 640x480 (interlaced on the console)
 _NATIVE_W, _NATIVE_H = 640, 480
 
-# The recording is of the SCPH-5501, with the TM under the diamond. It goes where
-# the SCPH-7001 has it, after "ENTERTAINMENT": same baseline and same spacing,
-# in proportion to the size of the lettering.
-_TM_CORNERS = ((340, 359), (364, 359), (340, 371), (364, 371))
-_TM_MOVE = (109, 69)
+# The recording is of the SCPH-5501, but the lettering is shown as the SCPH-7001
+# has it: smaller, with the TM after "ENTERTAINMENT", and in one shade of blue.
+# Corners (left, top, right, bottom) of each quad: recorded -> shown, which is
+# where the vectors fall best over the 7001's own pixels.
+_LOGO_7001 = {
+    (200, 56, 440, 104): (220, 63, 419, 103),  # SONY
+    (200, 382, 440, 442): (222, 375, 417, 423),  # COMPUTER ENTERTAINMENT
+    (340, 359, 364, 371): (426, 411, 446, 421),  # TM
+}
+_INK_7001 = (0, 41, 74)
 
 _READY_POLL = 0.5  # seconds between calls to ready()
 
@@ -61,17 +67,29 @@ def picture_size(screen_size: tuple[int, int], stretch: bool = False) -> tuple[i
     return round(_NATIVE_W * scale), round(_NATIVE_H * scale)
 
 
-def move_trademark(fields: list[Field]) -> int:
-    """Changes the corners of the TM's quads. Returns how many there were."""
-    old = [y << 16 | x for x, y in _TM_CORNERS]
-    new = [y + _TM_MOVE[1] << 16 | x + _TM_MOVE[0] for x, y in _TM_CORNERS]
+def _corners(box: tuple[int, int, int, int]) -> list[int]:
+    left, top, right, bottom = box
+    return [y << 16 | x for y in (top, bottom) for x in (left, right)]
+
+
+def use_7001_logo(fields: list[Field], hd: dict[str, np.ndarray]) -> int:
+    """Moves the quads of the lettering and colors its HD textures. Returns how
+    many quads there were."""
+    moves = {tuple(_corners(old)): _corners(new) for old, new in _LOGO_7001.items()}
+    starts = {old[0] for old in moves}
     moved = 0
     for field in fields:
-        for i in range(len(field.gpu) - 6):  # corners alternate with texture coordinates
-            if field.gpu[i][1] == old[0] and [word for _, word in field.gpu[i:i + 7:2]] == old:
+        for i, (port, word) in enumerate(field.gpu):
+            if word not in starts:
+                continue
+            # corners alternate with texture coordinates
+            new = moves.get(tuple(w for _, w in field.gpu[i:i + 7:2]))
+            if new:
                 for n, corner in enumerate(new):
-                    field.gpu[i + 2 * n] = field.gpu[i][0], corner
+                    field.gpu[i + 2 * n] = port, corner
                 moved += 1
+    for texture in hd.values():
+        texture[..., :3] = _INK_7001
     return moved
 
 
@@ -102,7 +120,6 @@ def play(screen: pygame.Surface, trace_path: str, audio_path: str | None = None,
     except (OSError, ValueError):
         log.exception("Trace da intro inválido: %s", trace_path)
         return False
-    move_trademark(trace.fields)
 
     global _live
     stop_audio()
@@ -110,6 +127,7 @@ def play(screen: pygame.Surface, trace_path: str, audio_path: str | None = None,
         _live = LiveAudio(trace_path, trace, max_wait=max(max_wait, disc_check))
     size, flags = screen.get_size(), display_flags(screen)
     hd = textures.load(textures_dir) if textures_dir else {}
+    use_7001_logo(trace.fields, hd)
     shared = renderer is not None
     if renderer is None and use_gpu:
         renderer = open_renderer(size, flags)
